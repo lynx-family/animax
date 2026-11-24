@@ -80,6 +80,8 @@ class ANIMAX_EXPORT AnimaXPlayer
   CompositionBindingError ValidateCompositionBinding(
       const std::shared_ptr<CompositionBindingRequest> &request,
       const std::shared_ptr<PreloadHost> &owner, float scale) const;
+  void SubmitComposition(std::shared_ptr<CompositionBindingRequest> request,
+                         CompositionBindingCommit commit);
   bool IsCurrentInstallation(uint64_t installation_id) const;
 
   /**

@@ -19,6 +19,7 @@
 #include "src/jsbridge/bindings/animax/napi_alpha_video.h"
 #include "src/jsbridge/bindings/animax/napi_font.h"
 #include "src/jsbridge/bindings/animax/napi_image.h"
+#include "src/jsbridge/bindings/animax/napi_on_assets_prepared_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_resource_update_callback.h"
 #include "src/jsbridge/bindings/animax/napi_preloaded_audio.h"
 #include "src/jsbridge/bindings/animax/preloaded_resource.h"
@@ -154,6 +155,25 @@ void NapiComposition::Init(std::unique_ptr<Composition> impl) {
   impl_->AssociateWithWrapper(this);
 }
 
+Value NapiComposition::PreloadAssetsMethod(const CallbackInfo& info) {
+  DCHECK(impl_);
+
+  if (info.Length() < 2) {
+    ExceptionMessage::NotEnoughArguments(info.Env(), InterfaceName(), "PreloadAssets", "2");
+    return Value();
+  }
+
+  auto arg0_retryFailed = NativeValueTraits<IDLBoolean>::NativeValue(info, 0);
+
+  auto arg1_callback = NativeValueTraits<IDLFunction<NapiOnAssetsPreparedCallback>>::NativeValue(info, 1);
+  if (info.Env().IsExceptionPending()) {
+    return info.Env().Undefined();
+  }
+
+  impl_->PreloadAssets(arg0_retryFailed, std::move(arg1_callback));
+  return info.Env().Undefined();
+}
+
 Value NapiComposition::UpdateImageMethod(const CallbackInfo& info) {
   DCHECK(impl_);
 
@@ -285,11 +305,12 @@ Napi::Class* NapiComposition::Class(Napi::Env env) {
     return clazz;
   }
 
-  base::InlineVector<Wrapped::PropertyDescriptor, 6> props;
+  base::InlineVector<Wrapped::PropertyDescriptor, 7> props;
 
   // Attributes
 
   // Methods
+  AddInstanceMethod(props, "preloadAssets", &NapiComposition::PreloadAssetsMethod);
   AddInstanceMethod(props, "updateImage", &NapiComposition::UpdateImageMethod);
   AddInstanceMethod(props, "updateAudio", &NapiComposition::UpdateAudioMethod);
   AddInstanceMethod(props, "updateVideo", &NapiComposition::UpdateVideoMethod);

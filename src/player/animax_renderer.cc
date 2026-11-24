@@ -23,6 +23,7 @@
 #include "src/player/animax_main_controller.h"
 #include "src/player/animax_playback_event_handler.h"
 #include "src/player/animax_player_context.h"
+#include "src/player/composition_binding_state.h"
 #include "src/player/layer_query.h"
 #include "src/property/animax_property_updater.h"
 #include "src/render/matrix.h"
@@ -173,6 +174,98 @@ void AnimaXRenderer::UpdateSurface(SurfaceUpdateFactory update_factory) {
 void AnimaXRenderer::UpdateComposition(
     int32_t src_index, std::shared_ptr<CompositionModel> model) {
   model_ = std::move(model);
+  StartAnimationIfNeeded();
+}
+
+void AnimaXRenderer::SubmitComposition(
+    std::shared_ptr<CompositionBindingState> state,
+    std::shared_ptr<CompositionBindingRequest> request,
+    CompositionBindingCommit commit) {
+  CompositionHostGuard guard;
+  {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    guard = state->host_guard;
+  }
+  if (!guard) {
+    request->Fail("UnsupportedCapability", "The component has no preload host");
+    return;
+  }
+
+  std::shared_ptr<CompositionModel> old_model;
+  std::unique_ptr<CompositionLayer> old_layer;
+  std::unique_ptr<LayerModel> old_layer_model;
+  CompositionBindingRequest::Completion completion;
+  CompositionBindingCommitResult result;
+  bool committed = false;
+  bool host_valid = guard([&] {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    if (request->phase_ != CompositionBindingRequest::Phase::kPending) {
+      return;
+    }
+    if (request->state_ != state) {
+      result.code = "InstanceMismatch";
+      result.message = "The request belongs to another player";
+    } else if (!state->valid || is_destroyed_) {
+      result.code = "Destroyed";
+      result.message = "The component has been destroyed";
+    } else if (!state->composition_mode) {
+      result.code = "SourceConflict";
+      result.message = "The component uses src/json loading";
+    } else if (state->latest_request_id != request->id_) {
+      result.code = "Superseded";
+      result.message = "A newer binding request arrived";
+    } else {
+      // The caller locks Composition data last, validates it and transfers
+      // ownership. No initialization or release occurs in this critical
+      // section.
+      result = commit();
+      if (result.code.empty() && result.model) {
+        old_model = std::move(model_);
+        old_layer = std::move(layer_);
+        old_layer_model = std::move(layer_model_);
+        model_ = std::move(result.model);
+        state->installed_id = request->id_;
+        installation_id_ = request->id_;
+        installed_model_initialized_ = false;
+        has_rendered_first_frame_ = false;
+        request->phase_ = CompositionBindingRequest::Phase::kCommitted;
+        completion = std::move(request->completion_);
+        committed = true;
+      } else if (result.code.empty()) {
+        result.code = "PreparationFailed";
+        result.message = "The Composition has no complete model";
+      }
+    }
+  });
+  if (!host_valid) {
+    request->Fail("EnvironmentUnavailable", "The preload host is unavailable");
+    return;
+  }
+  if (!committed) {
+    if (!result.code.empty()) {
+      request->Fail(std::move(result.code), std::move(result.message));
+    }
+    return;
+  }
+
+  // Layer teardown may release platform media and must stay outside all locks.
+  OnPause();
+  audio_controllers_.clear();
+  old_layer.reset();
+  old_layer_model.reset();
+  old_model.reset();
+  layer_playback_handler_.reset();
+  canvas_matrix_.reset();
+  if (auto controller = weak_controller_actor_.lock()) {
+    controller->Act([id = installation_id_](auto& impl) {
+      impl->OnCompositionInstalled(id);
+    });
+  }
+  if (completion) {
+    completion(true, {}, {});
+  }
+  // Installation succeeds even with no drawable Surface. Surface restoration
+  // initializes this model later; ready and firstframe are separate events.
   StartAnimationIfNeeded();
 }
 

@@ -4,10 +4,13 @@
 
 #include "src/player/animax_main_controller.h"
 
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -15,6 +18,7 @@
 #include "include/player/animax_player_builder.h"
 #include "include/player/vsync_monitor.h"
 #include "src/base/thread/task_runner.h"
+#include "src/model/composition_model.h"
 #include "src/model/keyframe/keyframe_model.h"
 #include "src/player/animax_playback_event_handler.h"
 
@@ -166,6 +170,81 @@ TEST_F(AnimaXMainControllerTest, RejectsMismatchedTapAndKeepsLegacyTap) {
   EXPECT_EQ(0, tap_count);
   controller->NotifyTapEvent({"coupon"});
   EXPECT_EQ(1, tap_count);
+}
+
+TEST_F(AnimaXMainControllerTest, CurrentInstallationEventsFollowReplacement) {
+  ASSERT_TRUE(player_->SetCompositionMode(true));
+  player_->SetCompositionHost({}, [](std::function<void()> commit) {
+    commit();
+    return true;
+  });
+  mock_playback_handler_.reset();
+  const auto install = [this](uint64_t id) {
+    auto completed = std::make_shared<std::promise<bool>>();
+    auto result = completed->get_future();
+    auto request = player_->BeginCompositionBinding(
+        id, [completed](bool success, std::string, std::string) {
+          completed->set_value(success);
+        });
+    auto model = std::make_shared<CompositionModel>(1.0f);
+    model->Init(std::make_unique<RectF>(0, 0, 100, 100), 0, 50, 30, false);
+    player_->SubmitComposition(std::move(request), [model = std::move(model)] {
+      return CompositionBindingCommitResult{model, {}, {}};
+    });
+    return result.wait_for(std::chrono::seconds(5)) ==
+               std::future_status::ready &&
+           result.get();
+  };
+
+  ASSERT_TRUE(install(42));
+  std::vector<std::string> tap_ids;
+  std::vector<std::string> update_ids;
+  controller_actor_->ActSync([&](auto& controller) {
+    controller->SetAutoplay(false);
+    controller->UpdateProperties(CompositionModelMeta{
+        .start_frame = 0.0f,
+        .end_frame = 50.0f,
+        .frame_rate = 30.0f,
+        .installation_id = 42,
+    });
+    controller->AddEventListener([&](std::weak_ptr<AnimaXPlayer>, Event event,
+                                     const EventParamMap& params) {
+      if (event != Event::kTapLayer && event != Event::kUpdate) {
+        return;
+      }
+      auto installation = params.find(EventKeys::kInstallationId);
+      ASSERT_NE(params.end(), installation);
+      ASSERT_NE(nullptr, installation->second.string_val);
+      if (event == Event::kTapLayer) {
+        tap_ids.push_back(*installation->second.string_val);
+      } else {
+        update_ids.push_back(*installation->second.string_val);
+      }
+    });
+    controller->SubscribeUpdateEvent(10);
+    controller->SubscribeUpdateEvent(12);
+    controller->OnProgress(0.2, 10);
+    controller->NotifyTapEvent({"coupon"}, 42);
+  });
+
+  ASSERT_TRUE(install(43));
+  controller_actor_->ActSync([&](auto& controller) {
+    // The renderer has installed the replacement before controller metadata
+    // arrives. A tap queued for the old installation must already be rejected.
+    controller->NotifyTapEvent({"coupon"}, 42);
+    controller->UpdateProperties(CompositionModelMeta{
+        .start_frame = 0.0f,
+        .end_frame = 50.0f,
+        .frame_rate = 30.0f,
+        .installation_id = 43,
+    });
+    controller->NotifyTapEvent({"coupon"}, 42);
+    controller->NotifyTapEvent({"coupon"}, 43);
+    controller->OnProgress(0.24, 12);
+    controller->ClearEventListeners();
+  });
+  EXPECT_THAT(tap_ids, ::testing::ElementsAre("42", "43"));
+  EXPECT_THAT(update_ids, ::testing::ElementsAre("42", "43"));
 }
 
 TEST_F(AnimaXMainControllerTest,

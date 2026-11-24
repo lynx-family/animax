@@ -17,6 +17,8 @@ animax_napi_sources = [
   "bindings/animax/napi_font.h",
   "bindings/animax/napi_image.cc",
   "bindings/animax/napi_image.h",
+  "bindings/animax/napi_on_assets_prepared_callback.cc",
+  "bindings/animax/napi_on_assets_prepared_callback.h",
   "bindings/animax/napi_on_layer_bounds_callback.cc",
   "bindings/animax/napi_on_layer_bounds_callback.h",
   "bindings/animax/napi_on_layer_property_callback.cc",
