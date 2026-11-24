@@ -17,10 +17,13 @@
 
 #include "src/base/log/log.h"
 #include "src/jsbridge/bindings/animax/animax_player_delegate.h"
+#include "src/jsbridge/bindings/animax/napi_composition.h"
+#include "src/jsbridge/bindings/animax/napi_on_assets_prepared_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_layer_bounds_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_layer_property_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_property_callback.h"
 #include "src/jsbridge/bindings/animax/napi_value_param.h"
+#include "src/jsbridge/bindings/animax/preloaded_resource.h"
 #include "third_party/binding/napi/exception_message.h"
 #include "third_party/binding/napi/napi_base_wrap.h"
 
@@ -275,6 +278,47 @@ Value NapiCompositionElement::GetLayerPropertyMethod(const CallbackInfo& info) {
   return info.Env().Undefined();
 }
 
+Value NapiCompositionElement::UpdateCompositionMethod(const CallbackInfo& info) {
+  DCHECK(impl_);
+
+  if (info.Length() < 3) {
+    ExceptionMessage::NotEnoughArguments(info.Env(), InterfaceName(), "UpdateComposition", "3");
+    return Value();
+  }
+
+  auto arg0_composition = NativeValueTraits<NapiComposition>::NativeValue(info, 0);
+  if (info.Env().IsExceptionPending()) {
+    return info.Env().Undefined();
+  }
+
+  auto arg1_requestId = NativeValueTraits<IDLDouble>::NativeValue(info, 1);
+  if (info.Env().IsExceptionPending()) {
+    return info.Env().Undefined();
+  }
+
+  auto arg2_callback = NativeValueTraits<IDLFunction<NapiOnAssetsPreparedCallback>>::NativeValue(info, 2);
+  if (info.Env().IsExceptionPending()) {
+    return info.Env().Undefined();
+  }
+
+  impl_->UpdateComposition(arg0_composition, arg1_requestId, std::move(arg2_callback));
+  return info.Env().Undefined();
+}
+
+Value NapiCompositionElement::CancelCompositionBindingMethod(const CallbackInfo& info) {
+  DCHECK(impl_);
+
+  if (info.Length() < 1) {
+    ExceptionMessage::NotEnoughArguments(info.Env(), InterfaceName(), "CancelCompositionBinding", "1");
+    return Value();
+  }
+
+  auto arg0_requestId = info[0];
+
+  impl_->CancelCompositionBinding(arg0_requestId);
+  return info.Env().Undefined();
+}
+
 Value NapiCompositionElement::PlayMethod(const CallbackInfo& info) {
   DCHECK(impl_);
 
@@ -289,7 +333,7 @@ Napi::Class* NapiCompositionElement::Class(Napi::Env env) {
     return clazz;
   }
 
-  base::InlineVector<Wrapped::PropertyDescriptor, 6> props;
+  base::InlineVector<Wrapped::PropertyDescriptor, 8> props;
 
   // Attributes
 
@@ -299,6 +343,8 @@ Napi::Class* NapiCompositionElement::Class(Napi::Env env) {
   AddInstanceMethod(props, "submitResourcePropertiesUpdate", &NapiCompositionElement::SubmitResourcePropertiesUpdateMethod);
   AddInstanceMethod(props, "getLayerBounds", &NapiCompositionElement::GetLayerBoundsMethod);
   AddInstanceMethod(props, "getLayerProperty", &NapiCompositionElement::GetLayerPropertyMethod);
+  AddInstanceMethod(props, "updateComposition", &NapiCompositionElement::UpdateCompositionMethod);
+  AddInstanceMethod(props, "cancelCompositionBinding", &NapiCompositionElement::CancelCompositionBindingMethod);
   AddInstanceMethod(props, "play", &NapiCompositionElement::PlayMethod);
 
   // Cache the class

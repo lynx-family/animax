@@ -777,7 +777,9 @@ class CompositionOperation
           else
             data->failures.erase(key);
         }
-        if (!data->model) {
+        // A standalone preparation reports AlphaPlayer's main video failure in
+        // its result; only binding requires the constructed model.
+        if (!data->model && binding_request_) {
           code = "PreparationFailed";
           message =
               "AlphaPlayer requires a prepared main video to construct its "

@@ -14,6 +14,8 @@ namespace lynx {
 namespace animax {
 
 class AnimaXPlayer;
+class Composition;
+class NapiOnAssetsPreparedCallback;
 class NapiOnPropertyCallback;
 class NapiLayerPropertyCallback;
 class NapiOnLayerBoundsCallback;
@@ -33,7 +35,8 @@ class AnimaXPlayerDelegate : public binding::ImplBase {
  public:
   static std::unique_ptr<AnimaXPlayerDelegate> Create(const std::string& id);
 
-  explicit AnimaXPlayerDelegate(std::weak_ptr<AnimaXPlayer> weak_player);
+  explicit AnimaXPlayerDelegate(std::weak_ptr<AnimaXPlayer> weak_player,
+                                uint64_t instance_token = 0);
   ~AnimaXPlayerDelegate() override;
 
   /**
@@ -85,8 +88,16 @@ class AnimaXPlayerDelegate : public binding::ImplBase {
    */
   void Play();
 
+  // Only the checked module factory supplies an instance token. The legacy
+  // public constructor remains usable for its original property/play methods.
+  void UpdateComposition(
+      Composition* composition, double request_id,
+      std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
+  void CancelCompositionBinding(const Napi::Value& request_id);
+
  private:
   std::weak_ptr<AnimaXPlayer> weak_player_;
+  const uint64_t instance_token_;
 };
 
 }  // namespace animax
