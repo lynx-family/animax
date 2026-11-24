@@ -18,12 +18,14 @@
 namespace lynx {
 namespace animax {
 
+class AnimaXPlayer;
 class AudioAsset;
 class Bitmap;
 class CompositionModel;
 class VideoAsset;
 class PreloadHost;
 class NapiOnResourceUpdateCallback;
+class NapiOnAssetsPreparedCallback;
 class CompositionOperation;
 class PreloadedImage;
 class PreloadedAudio;
@@ -101,6 +103,14 @@ class Composition : public PreloadedResource {
   // A failed transfer leaves the candidate and existing font unchanged.
   void UpdateFont(std::string font_name, PreloadedFont* font,
                   std::unique_ptr<NapiOnResourceUpdateCallback> callback);
+  // Shares the injection FIFO. Reuses successful assets and retries failures
+  // only when explicitly requested; it does not bind or consume the model.
+  void PreloadAssets(bool retry_failed,
+                     std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
+  // Called only by a checked receiver on this Composition's Env. The Player
+  // registers the request immediately; preparation and transfer share the FIFO.
+  void Bind(std::shared_ptr<AnimaXPlayer> player, uint64_t request_id,
+            std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
   void Dispose() override;
 
  private:

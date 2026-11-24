@@ -38,6 +38,7 @@ class NapiComposition : public NapiBridge {
   // Attributes
 
   // Methods
+  Napi::Value PreloadAssetsMethod(const Napi::CallbackInfo&);
   Napi::Value UpdateImageMethod(const Napi::CallbackInfo&);
   Napi::Value UpdateAudioMethod(const Napi::CallbackInfo&);
   Napi::Value UpdateVideoMethod(const Napi::CallbackInfo&);

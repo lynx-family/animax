@@ -1,4 +1,6 @@
 interface Composition {
+    // Prepares enabled default assets without component binding or rendering.
+    void preloadAssets(boolean retryFailed, OnAssetsPreparedCallback callback);
     // resourceId identifies an existing template resource. A successful update
     // transfers the prepared payload; failure leaves both objects unchanged.
     void updateImage(ByteString resourceId, Image image, OnResourceUpdateCallback callback);
@@ -13,3 +15,6 @@ interface Composition {
 
 // Reports a resource transfer or text edit, not rendering readiness.
 [HolderStorageNamespace = binding] callback OnResourceUpdateCallback = void (boolean success, ByteString errorCode, ByteString errorMessage);
+
+// Individual asset failures are returned in result when success is true.
+[HolderStorageNamespace = binding] callback OnAssetsPreparedCallback = void (boolean success, any result, ByteString errorCode, ByteString errorMessage);

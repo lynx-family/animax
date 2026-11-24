@@ -12,6 +12,7 @@
 #include "base/include/lynx_actor.h"
 #include "include/player/animax_fit_position.h"
 #include "include/player/animax_surface.h"
+#include "include/player/composition_binding.h"
 #include "src/base/monitor/metrics_data_source.h"
 #include "src/base/monitor/timestamp_recorder.h"
 #include "src/model/rect_model.h"
@@ -52,6 +53,9 @@ class AnimaXRenderer : public MetricsDataSource {
   // Composition management
   void UpdateComposition(int32_t src_index,
                          std::shared_ptr<CompositionModel> model);
+  void SubmitComposition(std::shared_ptr<CompositionBindingState> state,
+                         std::shared_ptr<CompositionBindingRequest> request,
+                         CompositionBindingCommit commit);
   bool IsCurrentInstallation(uint64_t installation_id) const;
   CompositionLayer* GetCompositionLayer() const { return layer_.get(); }
   std::shared_ptr<CompositionModel> GetComposition() const { return model_; }

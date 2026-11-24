@@ -220,6 +220,15 @@ CompositionBindingError AnimaXPlayer::ValidateCompositionBinding(
   return {};
 }
 
+void AnimaXPlayer::SubmitComposition(
+    std::shared_ptr<CompositionBindingRequest> request,
+    CompositionBindingCommit commit) {
+  renderer_actor_->Act([state = binding_state_, request = std::move(request),
+                        commit = std::move(commit)](auto& renderer) mutable {
+    renderer->SubmitComposition(state, std::move(request), std::move(commit));
+  });
+}
+
 bool AnimaXPlayer::IsCurrentInstallation(uint64_t installation_id) const {
   std::lock_guard<std::mutex> lock(binding_state_->mutex);
   return binding_state_->valid &&
