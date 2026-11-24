@@ -4,6 +4,8 @@
 
 #include "src/jsbridge/bindings/animax/animax_player_delegate.h"
 
+#include <cmath>
+
 #include "base/include/closure.h"
 #include "include/base/util/color_util.h"
 #include "include/player/animax_player.h"
@@ -11,11 +13,14 @@
 #include "include/property/animax_value_param.h"
 #include "include/property/property_update_request.h"
 #include "include/property/property_update_response.h"
+#include "src/jsbridge/bindings/animax/napi_on_assets_prepared_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_layer_bounds_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_layer_property_callback.h"
 #include "src/jsbridge/bindings/animax/napi_on_property_callback.h"
 #include "src/jsbridge/bindings/animax/napi_task_runner.h"
 #include "src/jsbridge/bindings/animax/napi_value_param.h"
+#include "src/jsbridge/bindings/animax/preload_host.h"
+#include "src/jsbridge/bindings/animax/preloaded_resource.h"
 #include "src/player/layer_query.h"
 
 namespace lynx {
@@ -100,8 +105,8 @@ std::unique_ptr<AnimaXPlayerDelegate> AnimaXPlayerDelegate::Create(
 }
 
 AnimaXPlayerDelegate::AnimaXPlayerDelegate(
-    std::weak_ptr<AnimaXPlayer> weak_player)
-    : weak_player_(std::move(weak_player)) {}
+    std::weak_ptr<AnimaXPlayer> weak_player, uint64_t instance_token)
+    : weak_player_(std::move(weak_player)), instance_token_(instance_token) {}
 
 AnimaXPlayerDelegate::~AnimaXPlayerDelegate() = default;
 
@@ -167,6 +172,30 @@ void AnimaXPlayerDelegate::SubmitResourcePropertiesUpdate(
   if (!player || !callback) {
     return;
   }
+  if (player->IsCompositionMode()) {
+    auto env = callback->Env(nullptr);
+    auto runner = NapiTaskRunner{env};
+    auto host = PreloadHost::FromEnv(env);
+    runner.PostTask([callback = std::move(callback), had_host = host != nullptr,
+                     host = std::weak_ptr<PreloadHost>(host)] {
+      bool valid = false;
+      auto env = callback->Env(&valid);
+      if (!valid) return;
+      Napi::ContextScope context_scope(env);
+      Napi::HandleScope handle_scope(env);
+      auto owner = host.lock();
+      if (had_host &&
+          (!owner || !owner->IsValid() || PreloadHost::FromEnv(env) != owner)) {
+        auto* storage = env.GetInstanceData<binding::HolderStorage>(
+            kNapiOnPropertyCallbackClassID);
+        storage->PopHolder(reinterpret_cast<uintptr_t>(callback.get()));
+        return;
+      }
+      callback->Invoke(
+          false, static_cast<int16_t>(PropertyUpdateResult::kSourceConflict));
+    });
+    return;
+  }
 
   // Create the runner on the JS thread while the environment is still alive.
   auto task_runner = NapiTaskRunner{callback->Env(nullptr)};
@@ -176,6 +205,96 @@ void AnimaXPlayerDelegate::SubmitResourcePropertiesUpdate(
         task_runner.PostTask(
             [callback = std::move(callback)]() { callback->Invoke(true, 0); });
       });
+}
+
+void AnimaXPlayerDelegate::UpdateComposition(
+    Composition* composition, double request_id,
+    std::unique_ptr<NapiOnAssetsPreparedCallback> callback) {
+  // The callback was constructed by this invocation's IDL entry. A shared JS
+  // context can expose a receiver from another Env; reject before using its
+  // runner, acquiring Composition references, or registering a Player request.
+  auto env = callback->Env(nullptr);
+  auto player = weak_player_.lock();
+  CompositionBindingError error;
+  if (NapiEnv() != env || composition->NapiEnv() != env) {
+    error = {"HostMismatch",
+             "Receiver and Composition must belong to the calling environment"};
+  } else if (!instance_token_) {
+    error = {"UnsupportedCapability",
+             "Use the checked CompositionElement factory"};
+  } else if (!std::isfinite(request_id) || request_id < 1 ||
+             request_id > 9007199254740991.0 ||
+             std::floor(request_id) != request_id) {
+    error = {"InvalidArgument", "requestId must be a positive safe integer"};
+  } else if (!player) {
+    error = {"Destroyed", "The player is unavailable"};
+  } else {
+    error = player->ValidateCompositionReceiver(instance_token_,
+                                                PreloadHost::FromEnv(env));
+  }
+  if (!error.IsSuccess()) {
+    auto runner = NapiTaskRunner{env};
+    auto host = PreloadHost::FromEnv(env);
+    runner.PostTask([callback = std::move(callback), error = std::move(error),
+                     had_host = host != nullptr,
+                     host = std::weak_ptr<PreloadHost>(host)] {
+      bool valid = false;
+      auto env = callback->Env(&valid);
+      if (!valid) return;
+      Napi::ContextScope context_scope(env);
+      Napi::HandleScope handle_scope(env);
+      auto owner = host.lock();
+      if (had_host &&
+          (!owner || !owner->IsValid() || PreloadHost::FromEnv(env) != owner)) {
+        auto* storage = env.GetInstanceData<binding::HolderStorage>(
+            kNapiOnAssetsPreparedCallbackClassID);
+        storage->PopHolder(reinterpret_cast<uintptr_t>(callback.get()));
+        return;
+      }
+      callback->Invoke(false, env.Null(), error.code, error.message);
+    });
+    return;
+  }
+  composition->Bind(std::move(player), static_cast<uint64_t>(request_id),
+                    std::move(callback));
+}
+
+void AnimaXPlayerDelegate::CancelCompositionBinding(
+    const Napi::Value& request_id_value) {
+  // Keep the raw IDL argument so validation and errors use the caller's Env,
+  // even when its JS context can reach a receiver from another Env.
+  auto env = request_id_value.Env();
+  auto fail = [env](const std::string& code, const std::string& message) {
+    auto error = Napi::Error::New(env, message.c_str());
+    error.Set("code", Napi::String::New(env, code));
+    error.ThrowAsJavaScriptException();
+  };
+  if (NapiEnv() != env) {
+    return fail("HostMismatch",
+                "Receiver must belong to the calling environment");
+  }
+  if (!instance_token_) {
+    return fail("UnsupportedCapability",
+                "Use the checked CompositionElement factory");
+  }
+  if (!request_id_value.IsNumber()) {
+    return fail("InvalidArgument", "requestId must be a positive safe integer");
+  }
+  const auto request_id = request_id_value.As<Napi::Number>().DoubleValue();
+  if (!std::isfinite(request_id) || request_id < 1 ||
+      request_id > 9007199254740991.0 || std::floor(request_id) != request_id) {
+    return fail("InvalidArgument", "requestId must be a positive safe integer");
+  }
+  auto player = weak_player_.lock();
+  if (!player) {
+    return fail("Destroyed", "The player is unavailable");
+  }
+  auto error = player->ValidateCompositionReceiver(instance_token_,
+                                                   PreloadHost::FromEnv(env));
+  if (!error.IsSuccess()) {
+    return fail(error.code, error.message);
+  }
+  player->CancelCompositionBinding(static_cast<uint64_t>(request_id));
 }
 
 void AnimaXPlayerDelegate::Play() {

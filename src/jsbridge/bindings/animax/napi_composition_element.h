@@ -43,6 +43,8 @@ class NapiCompositionElement : public NapiBridge {
   Napi::Value SubmitResourcePropertiesUpdateMethod(const Napi::CallbackInfo&);
   Napi::Value GetLayerBoundsMethod(const Napi::CallbackInfo&);
   Napi::Value GetLayerPropertyMethod(const Napi::CallbackInfo&);
+  Napi::Value UpdateCompositionMethod(const Napi::CallbackInfo&);
+  Napi::Value CancelCompositionBindingMethod(const Napi::CallbackInfo&);
   Napi::Value PlayMethod(const Napi::CallbackInfo&);
 
   // Overload Hubs
