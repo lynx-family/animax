@@ -30,6 +30,7 @@ class CompositionLayer : public BaseLayer {
 
   void SetProgress(float progress) override;
   void UpdateAudio() override;
+  void ResetRenderEnvironment() override;
 
   void SetLayerModels(LayerModelList& layers) {
     layer_models_.clear();

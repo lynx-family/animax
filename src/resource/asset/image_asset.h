@@ -5,9 +5,12 @@
 #ifndef ANIMAX_SRC_RESOURCE_ASSET_IMAGE_ASSET_H_
 #define ANIMAX_SRC_RESOURCE_ASSET_IMAGE_ASSET_H_
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include "include/resource/bitmap.h"
+#include "include/resource/uri_info.h"
 #include "src/render/image.h"
 #include "src/resource/asset/asset.h"
 #include "src/resource/asset/image_asset_model.h"
@@ -83,14 +86,56 @@ class ImageAsset : public BaseAsset<ImageAsset> {
    */
   void ResetModel(ImageAssetModel info);
 
+  // GPU-thread operations. Keep source metadata and any bitmap that has not
+  // been uploaded; release device resources before their context is destroyed.
+  bool HasRenderImage() const { return image_ != nullptr; }
+  bool RequiresReload() const { return requires_reload_; }
+  void ResetRenderEnvironment() {
+    requires_reload_ = requires_reload_ || image_ != nullptr;
+    image_.reset();
+  }
+  uint64_t ModelRevision() const { return model_revision_; }
+  bool HasBitmap() const { return bitmap_ != nullptr; }
+  // Transfer from a loader-owned staging asset after GPU-thread validation.
+  void AcceptReloadedBitmap(ImageAsset& staging) {
+    bitmap_ = std::move(staging.bitmap_);
+    requires_reload_ = false;
+  }
+  // Preserve the resolved source so a newer composition or polyfill cannot
+  // redirect recovery of an image that is still displayed.
+  const UriInfo& ReloadUri() const { return reload_uri_; }
+  void SetReloadUri(UriInfo uri) { reload_uri_ = std::move(uri); }
+
  private:
   // Temporary friend class allowed to fetch resources; to be removed after
   // refactoring.
   friend class ImageFetcher;
+  friend class UploadedImages;
+
+  Image* GetImage(RealContext* real_context, bool preserve_source);
 
   ImageAssetModel model_{};
   std::unique_ptr<Bitmap> bitmap_;
   std::unique_ptr<Image> image_;
+  uint64_t model_revision_ = 0;
+  UriInfo reload_uri_;
+  bool requires_reload_ = false;
+};
+
+// Owned by the GPU context, not by a renderer or composition. Only actual
+// uploads enter the list; retaining a composition doesn't retain its device.
+class UploadedImages {
+ public:
+  Image* GetImage(const std::shared_ptr<ImageAsset>& asset, RealContext* ctx);
+  void Invalidate();
+
+ private:
+  struct Upload {
+    std::weak_ptr<ImageAsset> asset;
+    uint64_t revision;
+  };
+  std::vector<Upload> uploads_;
+  size_t next_sweep_ = 32;
 };
 
 }  // namespace animax

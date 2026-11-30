@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <unordered_set>
 #include <utility>
 
 #include "include/player/animax_player.h"
@@ -20,6 +21,7 @@
 #include "src/layer/composition_layer.h"
 #include "src/parser/layer_parser.h"
 #include "src/player/animax_ability.h"
+#include "src/player/animax_composition_loader.h"
 #include "src/player/animax_main_controller.h"
 #include "src/player/animax_playback_event_handler.h"
 #include "src/player/animax_player_context.h"
@@ -41,7 +43,7 @@ AnimaXRenderer::AnimaXRenderer(
   gpu_thread_recorder_.SetFPSListener(weak_playback_handler_);
 }
 
-AnimaXRenderer::~AnimaXRenderer() = default;
+AnimaXRenderer::~AnimaXRenderer() { Destroy(); }
 
 void AnimaXRenderer::Init(std::shared_ptr<AnimaXPlayerContext> context) {
   DCHECK(context);
@@ -67,6 +69,13 @@ void AnimaXRenderer::UpdateSurfaceInternal(
   width_ = surface->Width();
   height_ = surface->Height();
   surface_ = std::move(surface);
+  resource_subscription_ =
+      surface_->SubscribeRenderEnvironment([this] { OnDeviceLost(); });
+  if (recovery_phase_ == RecoveryPhase::kFailed ||
+      (recovery_phase_ == RecoveryPhase::kReady && HasImagesToReload())) {
+    recovery_phase_ = RecoveryPhase::kAwaitingEnvironment;
+    ++recovery_serial_;
+  }
   ANIMAX_LOGI("AnimaXRenderer UpdateSurfaceInternal"
               << ", surface: " << surface_);
 
@@ -100,7 +109,12 @@ void AnimaXRenderer::UpdateSurfaceInternal(
   } else {
     // When the surface changes, seek to the current frame, ensure it is
     // rendered on the new surface.
-    OnRerender();
+    if (recovery_phase_ == RecoveryPhase::kReady) {
+      OnRerender();
+    }
+  }
+  if (recovery_phase_ == RecoveryPhase::kAwaitingEnvironment) {
+    ScheduleRenderEnvironmentRecovery(true);
   }
 }
 
@@ -174,7 +188,11 @@ void AnimaXRenderer::UpdateSurface(SurfaceUpdateFactory update_factory) {
 void AnimaXRenderer::UpdateComposition(
     int32_t src_index, std::shared_ptr<CompositionModel> model) {
   model_ = std::move(model);
+  PrepareCompositionRecovery();
   StartAnimationIfNeeded();
+  if (recovery_phase_ == RecoveryPhase::kAwaitingEnvironment) {
+    ScheduleRenderEnvironmentRecovery(true);
+  }
 }
 
 void AnimaXRenderer::SubmitComposition(
@@ -248,6 +266,7 @@ void AnimaXRenderer::SubmitComposition(
     return;
   }
 
+  PrepareCompositionRecovery();
   // Layer teardown may release platform media and must stay outside all locks.
   OnPause();
   audio_controllers_.clear();
@@ -267,6 +286,9 @@ void AnimaXRenderer::SubmitComposition(
   // Installation succeeds even with no drawable Surface. Surface restoration
   // initializes this model later; ready and firstframe are separate events.
   StartAnimationIfNeeded();
+  if (recovery_phase_ == RecoveryPhase::kAwaitingEnvironment) {
+    ScheduleRenderEnvironmentRecovery(true);
+  }
 }
 
 bool AnimaXRenderer::IsCurrentInstallation(uint64_t installation_id) const {
@@ -358,13 +380,17 @@ void AnimaXRenderer::StartAnimation() {
   });
 }
 
-void AnimaXRenderer::Render(double progress) {
+void AnimaXRenderer::Render(double progress) { RenderFrame(progress); }
+
+AnimaXSurface::PresentResult AnimaXRenderer::RenderFrame(double progress) {
+  using PresentResult = AnimaXSurface::PresentResult;
   if (disable_render_in_background_ && is_in_background_.load()) {
-    return;
+    return PresentResult::kFailed;
   }
   if (is_destroyed_ || !layer_ || !surface_ || !surface_->Valid() ||
-      is_invalid_platform_surface_) {
-    return;
+      is_invalid_platform_surface_ ||
+      recovery_phase_ != RecoveryPhase::kReady) {
+    return PresentResult::kFailed;
   }
 
   ANIMAX_TRACE_EVENT(kRenderFrame);
@@ -379,7 +405,7 @@ void AnimaXRenderer::Render(double progress) {
   if (!canvas) {
     ANIMAX_TRACE_EVENT_END();
     Trace(TraceEventType::kRenderFrameEnd);
-    return;
+    return PresentResult::kFailed;
   }
   canvas->Save();
   ResizeCanvas(*canvas);
@@ -402,10 +428,210 @@ void AnimaXRenderer::Render(double progress) {
   canvas->Restore();
 
   ANIMAX_TRACE_EVENT_END();
-  surface_->Flush();
-  NotifyFirstFrameIfNeeded();
+  const auto result = surface_->PresentFrame();
+  if (result == PresentResult::kSuccess &&
+      recovery_phase_ == RecoveryPhase::kReady) {
+    NotifyFirstFrameIfNeeded();
+  }
 
   Trace(TraceEventType::kRenderFrameEnd);
+  return result;
+}
+
+void AnimaXRenderer::OnDeviceLost() {
+  // This resource-phase callback runs after every old window has retired, but
+  // before the shared context is destroyed. Release all layer-owned resources
+  // here; defer rebuilding until the invalidation stack has returned.
+  if (layer_) {
+    layer_->ResetRenderEnvironment();
+  }
+  recovery_phase_ = RecoveryPhase::kAwaitingEnvironment;
+  ++recovery_serial_;
+  ScheduleRenderEnvironmentRecovery();
+}
+
+void AnimaXRenderer::PrepareCompositionRecovery() {
+  ++recovery_serial_;
+  if (recovery_phase_ != RecoveryPhase::kReady || HasImagesToReload() ||
+      (surface_ && !surface_->Valid())) {
+    recovery_phase_ = RecoveryPhase::kAwaitingEnvironment;
+  }
+}
+
+bool AnimaXRenderer::HasImagesToReload() const {
+  return model_ &&
+         std::any_of(model_->GetImages().begin(), model_->GetImages().end(),
+                     [](const auto& entry) {
+                       return entry.second && entry.second->RequiresReload();
+                     });
+}
+
+void AnimaXRenderer::ScheduleRenderEnvironmentRecovery(bool retry_failed) {
+  auto context = weak_context_.lock();
+  auto actor = context ? context->weak_renderer_actor.lock() : nullptr;
+  if (!actor) {
+    FailRenderEnvironmentRecovery(EventError::kSurfaceInitError);
+    return;
+  }
+  actor->ActAsync([serial = recovery_serial_, retry_failed](auto& renderer) {
+    renderer->RebuildRenderEnvironment(serial, retry_failed);
+  });
+}
+
+void AnimaXRenderer::RebuildRenderEnvironment(uint64_t serial,
+                                              bool retry_failed) {
+  if (is_destroyed_ || serial != recovery_serial_ ||
+      recovery_phase_ != RecoveryPhase::kAwaitingEnvironment) {
+    return;
+  }
+  if (!surface_) {
+    // Resume when a platform surface is attached.
+    return;
+  }
+  // No acquire/empty present is needed to initialize the replacement context.
+  const bool prepared = surface_->RecoverRenderEnvironment(retry_failed);
+  if (serial != recovery_serial_) {
+    return;
+  }
+  if (!prepared) {
+    FailRenderEnvironmentRecovery(EventError::kSurfaceInitError);
+    return;
+  }
+  resource_subscription_ =
+      surface_->SubscribeRenderEnvironment([this] { OnDeviceLost(); });
+  recovery_phase_ = RecoveryPhase::kLoadingImages;
+  std::vector<ImageReloadTarget> targets;
+  auto staging =
+      std::make_shared<CompositionModel>(model_ ? model_->GetScale() : 1.f);
+  if (model_) {
+    for (const auto& [id, asset] : model_->GetImages()) {
+      if (!asset || !asset->RequiresReload()) {
+        continue;
+      }
+      // Another owner may already have supplied a decoded replacement.
+      if (asset->HasBitmap()) {
+        continue;
+      }
+      auto info = asset->Model();
+      if (!asset->IsBase64()) {
+        if (!asset->ReloadUri().Valid()) {
+          FailRenderEnvironmentRecovery(EventError::kResourceNotFound);
+          return;
+        }
+        info.file_name = asset->ReloadUri().uri;
+      }
+      info.dir_name.clear();
+      auto replacement = std::make_shared<ImageAsset>(std::move(info));
+      staging->GetImages()[id] = replacement;
+      targets.push_back(
+          {id, asset, std::move(replacement), asset->ModelRevision()});
+    }
+  }
+  if (targets.empty()) {
+    FinishImageReload(serial, {}, {}, {});
+    return;
+  }
+  auto context = weak_context_.lock();
+  auto loader_actor = context ? context->weak_loader_actor.lock() : nullptr;
+  if (!loader_actor) {
+    FailRenderEnvironmentRecovery(EventError::kResourceNotFound);
+    return;
+  }
+  auto on_loaded = [serial, targets = std::move(targets),
+                    weak_renderer = context->weak_renderer_actor](
+                       CompositionAssetResponse response,
+                       LoaderError error) mutable {
+    if (auto renderer = weak_renderer.lock()) {
+      renderer->Act([serial, targets = std::move(targets),
+                     response = std::move(response),
+                     error = std::move(error)](auto& renderer) mutable {
+        renderer->FinishImageReload(serial, std::move(targets),
+                                    std::move(response), std::move(error));
+      });
+    }
+  };
+  loader_actor->Act([staging = std::move(staging),
+                     on_loaded = std::move(on_loaded)](auto& loader) mutable {
+    loader->LoadCompositionModelAsset(std::move(staging), std::move(on_loaded));
+  });
+}
+
+void AnimaXRenderer::FinishImageReload(uint64_t serial,
+                                       std::vector<ImageReloadTarget> targets,
+                                       CompositionAssetResponse response,
+                                       LoaderError error) {
+  if (is_destroyed_ || serial != recovery_serial_ ||
+      recovery_phase_ != RecoveryPhase::kLoadingImages) {
+    return;
+  }
+  // Validate all applicable targets before committing any. Dynamic resource
+  // changes made during loading own their newer values and are not overwritten.
+  std::unordered_set<std::string> failed_ids;
+  for (const auto& result : response.asset_responses) {
+    if (result.error.code != LoaderErrorCode::kSuccess) {
+      failed_ids.insert(result.id);
+    }
+  }
+  std::vector<const ImageReloadTarget*> applicable;
+  for (const auto& target : targets) {
+    auto it = model_->GetImages().find(target.id);
+    if (it == model_->GetImages().end() || it->second != target.original ||
+        target.original->ModelRevision() != target.revision ||
+        !target.original->RequiresReload()) {
+      continue;
+    }
+    if (error || failed_ids.count(target.replacement->Model().id) ||
+        !target.replacement->HasBitmap()) {
+      FailRenderEnvironmentRecovery(EventError::kResourceNotFound);
+      return;
+    }
+    applicable.push_back(&target);
+  }
+  for (const auto* target : applicable) {
+    if (target->original->RequiresReload()) {  // IDs can alias the same asset.
+      target->original->AcceptReloadedBitmap(*target->replacement);
+    }
+  }
+  recovery_phase_ = RecoveryPhase::kReady;
+  // Render also for paused/finished players whose normal frame loop is idle.
+  RedrawCurrentProgress(serial);
+}
+
+void AnimaXRenderer::RedrawCurrentProgress(uint64_t serial) {
+  auto context = weak_context_.lock();
+  auto controller = weak_controller_actor_.lock();
+  if (!context || !controller) {
+    return;
+  }
+  controller->Act(
+      [serial, weak_renderer = context->weak_renderer_actor](auto& controller) {
+        const auto progress = controller->GetProgress();
+        if (auto actor = weak_renderer.lock()) {
+          actor->Act([serial, progress](auto& renderer) {
+            if (serial == renderer->recovery_serial_ &&
+                renderer->RenderFrame(progress) ==
+                    AnimaXSurface::PresentResult::kNeedRecreate) {
+              // An idle player may have no next frame. Canvas rebuilds just
+              // this window on the retry, using the same context and images.
+              renderer->RenderFrame(progress);
+            }
+          });
+        }
+      });
+}
+
+void AnimaXRenderer::FailRenderEnvironmentRecovery(EventError error) {
+  recovery_phase_ = RecoveryPhase::kFailed;
+  const std::string message =
+      error == EventError::kResourceNotFound
+          ? "Failed to reload images after device loss."
+          : "Failed to rebuild rendering environment after device loss.";
+  ANIMAX_LOGE(message);
+  if (auto controller = weak_controller_actor_.lock()) {
+    controller->Act([error, message, id = installation_id_](auto& controller) {
+      controller->NotifyInstallationError(error, message, id);
+    });
+  }
 }
 
 void AnimaXRenderer::SetInBackground(bool is_in_background) {
@@ -506,6 +732,8 @@ void AnimaXRenderer::EnsureSubscribeValidOrWarn() {
 
 void AnimaXRenderer::Destroy() {
   ANIMAX_LOGI("AnimaXRenderer Destroy");
+  ++recovery_serial_;
+  recovery_phase_ = RecoveryPhase::kReady;
   surface_ = nullptr;
   if (installation_id_ != 0) {
     OnPause();
@@ -517,6 +745,7 @@ void AnimaXRenderer::Destroy() {
     layer_playback_handler_ = nullptr;
   }
   model_ = nullptr;
+  resource_subscription_.reset();
 }
 
 void AnimaXRenderer::MarkDestroyed() { is_destroyed_ = true; }

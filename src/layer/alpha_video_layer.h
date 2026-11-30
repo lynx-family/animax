@@ -25,6 +25,7 @@ class AlphaVideoLayer : public BaseLayer {
   ~AlphaVideoLayer() override = default;
 
   void Init() override;
+  void ResetRenderEnvironment() override;
   void GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                  bool apply_parent) override;
   void DrawLayer(Canvas& canvas, Matrix& matrix, int32_t alpha) override;

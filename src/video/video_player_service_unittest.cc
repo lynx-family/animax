@@ -16,19 +16,21 @@ class MockVideoShader : public VideoShader {
  public:
   bool Valid() override { return true; }
 
-  void Init(int32_t w, int32_t h, const std::array<float, 4> &rgb_frame,
-            const std::array<float, 4> &a_frame) override {}
+  void Init(int32_t w, int32_t h, const std::array<float, 4>& rgb_frame,
+            const std::array<float, 4>& a_frame) override {}
 
   void Draw(std::unique_ptr<TextureInfo> texture_info,
-            const std::array<float, 16> &transform) override {}
+            const std::array<float, 16>& transform) override {}
 
-  std::unique_ptr<Image> GetOutputImage(RealContext *context) override {
+  std::unique_ptr<Image> GetOutputImage(RealContext* context) override {
     return nullptr;
   }
 };
 
 class MockVideoPlayerProvider : public VideoPlayerProvider {
  public:
+  explicit MockVideoPlayerProvider(std::weak_ptr<VideoAsset> asset)
+      : asset_(std::move(asset)) {}
   std::unique_ptr<VideoPlayer> CreateVideoPlayer(
       std::shared_ptr<AnimaXAbility> ability) override {
     return nullptr;
@@ -39,9 +41,12 @@ class MockVideoPlayerProvider : public VideoPlayerProvider {
     return std::make_unique<MockVideoShader>();
   }
 
-  bool IsSupported(AnimaXAbility *ability, VideoAsset *asset) override {
-    return true;
+  bool IsSupported(AnimaXAbility* ability, VideoAsset* asset) override {
+    return asset && asset_.lock().get() == asset;
   }
+
+ private:
+  std::weak_ptr<VideoAsset> asset_;
 };
 
 class MockVideoAsset : public VideoAsset {
@@ -51,16 +56,12 @@ class MockVideoAsset : public VideoAsset {
     return std::shared_ptr<VideoAsset>(new MockVideoAsset(std::move(model)));
   }
 
-  bool PrepareFrameData(const std::string &video_path) override {
+  bool PrepareFrameData(const std::string& video_path) override {
     return false;
   }
 
   int32_t GetFrameCount() const override { return 240; }
 };
-
-std::unique_ptr<MockVideoPlayerProvider> CreateTestVideoPlayerProvider() {
-  return std::make_unique<MockVideoPlayerProvider>();
-}
 
 TEST(MockVideoPlayerProvider, CreateVideoPlayer) {
   auto ability = std::make_shared<AnimaXAbility>();
@@ -73,16 +74,18 @@ TEST(MockVideoPlayerProvider, CreateVideoPlayer) {
   EXPECT_EQ(nullptr, player_0);
   EXPECT_EQ(nullptr, shader_0);
 
-  bool ret = VideoPlayerService::GetInstance().RegisterProvider(
-      "mock_provider", CreateTestVideoPlayerProvider());
+  // The service is process-wide; only claim this case's asset, including
+  // under test shuffling and repetition.
+  static int run = 0;
+  const auto key = "mock_provider_" + std::to_string(++run);
+  auto provider = std::make_shared<MockVideoPlayerProvider>(asset);
+  bool ret = VideoPlayerService::GetInstance().RegisterProvider(key, provider);
   EXPECT_EQ(true, ret);
 
-  ret = VideoPlayerService::GetInstance().RegisterProvider("mock_provider",
-                                                           nullptr);
+  ret = VideoPlayerService::GetInstance().RegisterProvider(key, nullptr);
   EXPECT_EQ(false, ret);
 
-  ret = RegisterVideoPlayerProvider("mock_provider",
-                                    CreateTestVideoPlayerProvider());
+  ret = RegisterVideoPlayerProvider(key.c_str(), provider);
   EXPECT_EQ(false, ret);
 
   auto provider_1 =

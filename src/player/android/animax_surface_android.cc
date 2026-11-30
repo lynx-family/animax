@@ -217,35 +217,89 @@ class AnimaXSurfaceAndroidVk : public AnimaXSurfaceAndroid {
       : AnimaXSurfaceAndroid(desc.width, desc.height),
         surface_texture_(std::move(surface_texture)),
         window_{std::move(window)} {
-    CreateDrawSurface(desc);
+    enable_anti_aliasing_ = desc.enable_anti_aliasing;
+    CreateDrawSurface();
   }
 
-  ~AnimaXSurfaceAndroidVk() override = default;
+  ~AnimaXSurfaceAndroidVk() override { ResetDrawSurface(); }
 
-  void Flush() override {
-    if (draw_surface_) {
-      ANIMAX_TRACE_EVENT_BEGIN(kFlushFrame);
-      draw_surface_->Flush();
-      ANIMAX_TRACE_EVENT_END();
+  void Flush() override { PresentFrame(); }
+
+  PresentResult PresentFrame() override {
+    if (!draw_surface_) {
+      return PresentResult::kFailed;
+    }
+    ANIMAX_TRACE_EVENT_BEGIN(kFlushFrame);
+    draw_surface_->Flush();
+    ANIMAX_TRACE_EVENT_END();
+    switch (draw_surface_->GetStatus()) {
+      case skity::GPUPresenterStatus::kSuccess:
+        cache_.OnFramePresented(gpu_context_.get(), context_generation_);
+        return PresentResult::kSuccess;
+      case skity::GPUPresenterStatus::kNeedRecreate:
+        return PresentResult::kNeedRecreate;
+      case skity::GPUPresenterStatus::kDeviceLost:
+        cache_.Invalidate(gpu_context_.get(), context_generation_);
+        return PresentResult::kFailed;
+      default:
+        return PresentResult::kFailed;
     }
   }
 
-  animax::Canvas* Canvas() override { return draw_surface_->GetCanvas(); }
+  bool RecoverRenderEnvironment(bool retry_failed = false) override {
+    if (draw_surface_ && !draw_surface_->NeedsRecovery()) {
+      return Valid();
+    }
+    window_.Resize(Width(), Height());
+    return CreateDrawSurface(retry_failed);
+  }
+
+  std::unique_ptr<RenderEnvironmentSubscription> SubscribeRenderEnvironment(
+      std::function<void()> callback) override {
+    auto id = cache_.AddInvalidationCallback(
+        gpu_context_.get(), context_generation_, std::move(callback));
+    if (!id) {
+      return nullptr;
+    }
+    return std::make_unique<RenderEnvironmentSubscription>(
+        [id] { ContextVk::Current().RemoveInvalidationCallback(id); });
+  }
+
+  animax::Canvas* Canvas() override {
+    if (!draw_surface_ || rendering_stopped_) {
+      return nullptr;
+    }
+    auto* canvas = draw_surface_->GetCanvas();
+    if (!canvas && draw_surface_->GetStatus() ==
+                       skity::GPUPresenterStatus::kNeedRecreate) {
+      // Retry once here: a paused player may not request another frame.
+      if (!CreateDrawSurface()) {
+        return nullptr;
+      }
+      canvas = draw_surface_->GetCanvas();
+    }
+    if (!canvas &&
+        draw_surface_->GetStatus() == skity::GPUPresenterStatus::kDeviceLost) {
+      // Other windows on this GPU thread must also stop using this context.
+      // GetCanvas() must return before invalidation retires its surface.
+      cache_.Invalidate(gpu_context_.get(), context_generation_);
+    }
+    return canvas;
+  }
 
   AnimaXBackend Type() const override { return AnimaXBackend::kVulkan; }
 
-  bool Valid() const override {
-    return window_ && gpu_native_window_ && draw_surface_;
-  }
+  bool Valid() const override { return window_ && !rendering_stopped_; }
 
  protected:
   void OnReconfigure(const SurfaceDrawableDescription& desc) override {
     if (desc.width <= 0 || desc.height <= 0) {
       return;
     }
-    if (Width() == desc.width && Height() == desc.height &&
-        enable_anti_aliasing_ == desc.enable_anti_aliasing &&
-        gpu_native_window_ && draw_surface_) {
+    const bool resize = Width() != desc.width || Height() != desc.height;
+    if (!resize && enable_anti_aliasing_ == desc.enable_anti_aliasing &&
+        gpu_context_ && gpu_native_window_ && draw_surface_ &&
+        !draw_surface_->NeedsRecovery()) {
       // Skip the rebuild when nothing relevant changed. Every rebuild tears
       // down and re-creates the Vulkan swapchain, and surface updates arrive
       // in bursts during activity transitions; that churn races the window's
@@ -256,29 +310,54 @@ class AnimaXSurfaceAndroidVk : public AnimaXSurfaceAndroid {
     AnimaXSurface::Resize(desc.width, desc.height);
     enable_anti_aliasing_ = desc.enable_anti_aliasing;
 
-    // Defensive guard: if Vulkan initialization failed earlier (i.e.
-    // gpu_native_window_ / draw_surface_ are null), fall back to a fresh
-    // CreateDrawSurface() attempt instead of dereferencing null pointers.
-    if (!gpu_native_window_ || !draw_surface_) {
-      window_.Resize(Width(), Height());
-      CreateDrawSurface({Width(), Height(), desc.enable_anti_aliasing});
-      return;
+    if (draw_surface_) {
+      draw_surface_->Destroy();
+      if (draw_surface_->GetStatus() ==
+          skity::GPUPresenterStatus::kDeviceLost) {
+        cache_.Invalidate(gpu_context_.get(), context_generation_);
+        // The resource notification schedules reconstruction after this stack.
+        return;
+      }
     }
 
-    draw_surface_->Destroy();
-    window_.Resize(Width(), Height());
-    gpu_native_window_->Resize(Width(), Height());
-    draw_surface_ = std::make_unique<SurfaceVk>(gpu_native_window_.get(),
-                                                desc.enable_anti_aliasing);
+    if (resize) {
+      window_.Resize(Width(), Height());
+    }
+    if (draw_surface_ && !draw_surface_->NeedsRecovery()) {
+      if (!window_ ||
+          (resize && !gpu_native_window_->Resize(Width(), Height()))) {
+        ResetDrawSurface();
+        rendering_stopped_ = true;
+      } else {
+        draw_surface_->SetAntiAliasing(enable_anti_aliasing_);
+      }
+      return;
+    }
+    CreateDrawSurface(true);
   }
 
  private:
-  void CreateDrawSurface(const SurfaceDrawableDescription& desc) {
-    enable_anti_aliasing_ = desc.enable_anti_aliasing;
-    auto context = ContextVk::GetGPUContext();
-    if (!context) {
+  void ResetDrawSurface() {
+    cache_.RemoveInvalidationCallback(invalidation_callback_);
+    invalidation_callback_ = 0;
+    if (draw_surface_) {
+      draw_surface_->Discard();
+      draw_surface_.reset();
+    }
+    gpu_native_window_.reset();
+    // The native window stores a raw context pointer; release it first.
+    gpu_context_.reset();
+  }
+
+  bool CreateDrawSurface(bool retry_failed = false) {
+    ResetDrawSurface();
+    rendering_stopped_ = true;
+    gpu_context_ = cache_.GetGPUContext(retry_failed);
+    context_generation_ = cache_.Generation();
+    if (!gpu_context_ || !window_) {
       ANIMAX_LOGE("Failed to get Vulkan GPU context");
-      return;
+      ResetDrawSurface();
+      return false;
     }
 
     skity::VKNativeWindowInfo native_window_info = {};
@@ -291,22 +370,33 @@ class AnimaXSurfaceAndroidVk : public AnimaXSurfaceAndroid {
     info.height = static_cast<uint32_t>(Height());
     info.present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
 
-    gpu_native_window_ = skity::CreateGPUNativeWindowVK(context.get(), &info);
+    gpu_native_window_ =
+        skity::CreateGPUNativeWindowVK(gpu_context_.get(), &info);
     if (!gpu_native_window_) {
       ANIMAX_LOGE("Failed to create Vulkan native window");
-      return;
+      ResetDrawSurface();
+      return false;
     }
 
-    draw_surface_ = std::make_unique<SurfaceVk>(gpu_native_window_.get(),
-                                                desc.enable_anti_aliasing);
-    DCHECK(Valid());
+    draw_surface_ = std::make_unique<SurfaceVk>(
+        gpu_native_window_.get(), enable_anti_aliasing_, &cache_.Images());
+    invalidation_callback_ = cache_.AddInvalidationCallback(
+        gpu_context_.get(), context_generation_, [this] { ResetDrawSurface(); },
+        ContextVk::InvalidationPhase::kWindow);
+    rendering_stopped_ = false;
+    return true;
   }
 
   std::unique_ptr<animax::SurfaceTextureAndroid> surface_texture_{};
   AndroidNativeWindow window_{};
+  ContextVk& cache_ = ContextVk::Current();
+  std::shared_ptr<skity::GPUContext> gpu_context_{};
   std::unique_ptr<skity::GPUNativeWindowVK> gpu_native_window_{};
-  std::unique_ptr<Surface> draw_surface_{};
+  std::unique_ptr<SurfaceVk> draw_surface_{};
   bool enable_anti_aliasing_ = false;
+  bool rendering_stopped_ = true;
+  uint64_t context_generation_ = 0;
+  uint64_t invalidation_callback_ = 0;
 };
 
 }  // namespace
@@ -378,8 +468,9 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
         // Try Vulkan first: check if the system supports Vulkan and the skity
         // engine can create a Vulkan GPU context
         std::shared_ptr<skity::GPUContext> vk_context =
-            backend == AnimaXBackend::kVulkan ? ContextVk::GetGPUContext()
-                                              : nullptr;
+            backend == AnimaXBackend::kVulkan
+                ? ContextVk::Current().GetGPUContext(true)
+                : nullptr;
         if (vk_context) {
           auto vk_surface = std::make_unique<AnimaXSurfaceAndroidVk>(
               std::move(surface_texture), std::move(android_native_window),

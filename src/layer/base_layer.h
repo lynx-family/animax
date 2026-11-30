@@ -51,6 +51,8 @@ class BaseLayer : public Content,
   virtual void SetProgress(float progress);
   // Update audio from timeline state independently of visual bounds/clipping.
   virtual void UpdateAudio() {}
+  // Release device resources without resetting animations or value callbacks.
+  virtual void ResetRenderEnvironment() {}
   virtual void DrawLayer(Canvas& canvas, Matrix& matrix, int32_t alpha) = 0;
   BlurEffectModel* GetBlurEffect();
   DropShadowEffectModel* GetDropEffect();

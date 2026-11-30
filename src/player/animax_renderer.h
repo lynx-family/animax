@@ -8,6 +8,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/include/lynx_actor.h"
 #include "include/player/animax_fit_position.h"
@@ -35,6 +36,10 @@ class AnimaXMetricsManager;
 class Canvas;
 class AnimaXPropertyUpdater;
 class AudioController;
+class ImageAsset;
+struct CompositionAssetResponse;
+struct LoaderError;
+enum class EventError : int32_t;
 
 class AnimaXRenderer : public MetricsDataSource {
  public:
@@ -113,13 +118,32 @@ class AnimaXRenderer : public MetricsDataSource {
   std::unique_ptr<AnimaXSurface> ReleaseSurface();
   void UpdateSurfaceInternal(std::unique_ptr<AnimaXSurface> surface);
   void UpdateEstimatedMemoryUsage();
+  AnimaXSurface::PresentResult RenderFrame(double progress);
   void ResizeCanvas(Canvas& canvas);
   void NotifyFirstFrameIfNeeded();
 
   void StartAnimationIfNeeded();
   void StartAnimation();
 
+  struct ImageReloadTarget {
+    std::string id;
+    std::shared_ptr<ImageAsset> original;
+    std::shared_ptr<ImageAsset> replacement;
+    uint64_t revision;
+  };
+  void OnDeviceLost();
+  void PrepareCompositionRecovery();
+  bool HasImagesToReload() const;
+  void ScheduleRenderEnvironmentRecovery(bool retry_failed = false);
+  void RebuildRenderEnvironment(uint64_t serial, bool retry_failed);
+  void FinishImageReload(uint64_t serial,
+                         std::vector<ImageReloadTarget> targets,
+                         CompositionAssetResponse response, LoaderError error);
+  void FailRenderEnvironmentRecovery(EventError error);
+  void RedrawCurrentProgress(uint64_t serial);
+
   std::unique_ptr<AnimaXSurface> surface_;
+  std::unique_ptr<RenderEnvironmentSubscription> resource_subscription_;
   bool has_surface_before_ = false;
 
   /**
@@ -154,6 +178,14 @@ class AnimaXRenderer : public MetricsDataSource {
   float scale_factor_y_ = 0.f;
 
   bool has_rendered_first_frame_ = false;
+  enum class RecoveryPhase {
+    kReady,
+    kAwaitingEnvironment,
+    kLoadingImages,
+    kFailed
+  };
+  RecoveryPhase recovery_phase_ = RecoveryPhase::kReady;
+  uint64_t recovery_serial_ = 0;
   bool disable_render_in_background_ = false;
   std::atomic<bool> is_destroyed_ = false;
   std::atomic<bool> is_in_background_ = false;

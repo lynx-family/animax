@@ -21,7 +21,7 @@ namespace animax {
 namespace {
 PFN_vkGetInstanceProcAddr LoadVkGetInstanceProcAddr() {
   // Try to load the Vulkan shared library
-  void *vulkan_lib = dlopen("libvulkan.so", RTLD_NOW);
+  static void* vulkan_lib = dlopen("libvulkan.so", RTLD_NOW);
   if (!vulkan_lib) {
     return nullptr;
   }
@@ -29,21 +29,17 @@ PFN_vkGetInstanceProcAddr LoadVkGetInstanceProcAddr() {
   auto proc_addr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
       dlsym(vulkan_lib, "vkGetInstanceProcAddr"));
 
-  if (!proc_addr) {
-    dlclose(vulkan_lib);
-  }
-
   return proc_addr;
 }
 
-std::vector<const char *> GetRequiredInstanceExtensions() {
+std::vector<const char*> GetRequiredInstanceExtensions() {
   return {
       VK_KHR_SURFACE_EXTENSION_NAME,
       VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
   };
 }
 
-std::vector<const char *> GetRequiredDeviceExtensions() {
+std::vector<const char*> GetRequiredDeviceExtensions() {
   return {
       VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
   };
@@ -82,13 +78,12 @@ std::unique_ptr<skity::GPUContext> CreateSkityVkContext() {
 
   return ctx;
 }
+
 }  // namespace
 
-std::shared_ptr<skity::GPUContext> ContextVk::GetGPUContext() {
-  static thread_local std::shared_ptr<skity::GPUContext> ctx =
-      CreateSkityVkContext();
-
-  return ctx;
+ContextVk& ContextVk::Current() {
+  static thread_local ContextVk cache(CreateSkityVkContext);
+  return cache;
 }
 
 }  // namespace animax
