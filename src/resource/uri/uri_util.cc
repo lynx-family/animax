@@ -127,7 +127,13 @@ UriInfo::ContentType ParseUriMainResourceContentType(
 }
 
 std::string ParseUriMainResourceBaseUri(const std::string& uri) {
-  if (auto pos = uri.rfind("/"); std::string::npos != pos) {
+  // A URL, which starts with a scheme and "://", can have '/' in its query or
+  // fragment. A plain file path is searched whole, even if it contains "://",
+  // because '?' and '#' are valid in file names.
+  const auto end = uri.find("://") < uri.find_first_of("/?#")
+                       ? uri.find_first_of(kStripChars)
+                       : std::string::npos;
+  if (auto pos = uri.rfind('/', end); std::string::npos != pos) {
     return uri.substr(0, pos + 1);
   } else {
     return std::string{};

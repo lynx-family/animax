@@ -11,6 +11,14 @@
 namespace lynx {
 namespace animax {
 
+enum class UnzipResult {
+  kSuccess,
+  // Entries were extracted, then a record the parser does not recognize was
+  // found. Some archives end this way although their files are complete.
+  kUnknownRecord,
+  kFailed,
+};
+
 class UnzipUtil {
  public:
   /**
@@ -22,6 +30,11 @@ class UnzipUtil {
    */
   static bool UnzipToPath(const std::string& src_path,
                           const std::string& target_path);
+
+  // Like UnzipToPath, but tells a failure apart from an extraction that
+  // stopped at a record the parser does not recognize.
+  static UnzipResult Unzip(const std::string& src_path,
+                           const std::string& target_path);
 
  private:
   // Recursively create directories

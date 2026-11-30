@@ -133,12 +133,12 @@ int UnzipUtil::Decompress(const std::vector<char>& compressed_data,
 }
 
 // Unzip the specified ZIP file to the target directory
-bool UnzipUtil::UnzipToPath(const std::string& src_path,
-                            const std::string& target_path) {
+UnzipResult UnzipUtil::Unzip(const std::string& src_path,
+                             const std::string& target_path) {
   std::ifstream file(src_path, std::ios::binary);
   if (!file.is_open()) {
     ANIMAX_LOGE("Failed to open file: " << src_path);
-    return false;
+    return UnzipResult::kFailed;
   }
 
   // Read ZIP file content
@@ -147,15 +147,16 @@ bool UnzipUtil::UnzipToPath(const std::string& src_path,
   file.close();
 
   size_t offset = 0;
+  bool extracted = false;
   while (offset < zip_data.size()) {
     // PK\x01\x02: All files have been read
     if (memcmp(&zip_data[offset], "PK\x01\x02", 4) == 0) {
-      return true;
+      return UnzipResult::kSuccess;
     }
     // PK\x03\x04: Local file header signature - start of a new file
     if (memcmp(&zip_data[offset], "PK\x03\x04", 4) != 0) {
       ANIMAX_LOGE("Invalid local file header signature");
-      return false;
+      return extracted ? UnzipResult::kUnknownRecord : UnzipResult::kFailed;
     }
     offset += 4;
 
@@ -204,7 +205,7 @@ bool UnzipUtil::UnzipToPath(const std::string& src_path,
       // Directory
       if (!CreateDirectories(full_path)) {
         ANIMAX_LOGE("Cannot create directory: " << full_path);
-        return false;
+        return UnzipResult::kFailed;
       }
       continue;
     }
@@ -213,7 +214,7 @@ bool UnzipUtil::UnzipToPath(const std::string& src_path,
     if (!CreateDirectories(
             full_path.substr(0, full_path.find_last_of(kPathSeparator)))) {
       ANIMAX_LOGE("Cannot create directory for file: " << full_path);
-      return false;
+      return UnzipResult::kFailed;
     }
 
     // If compressed_size is 0 and has data descriptor, need to find the actual
@@ -232,7 +233,7 @@ bool UnzipUtil::UnzipToPath(const std::string& src_path,
 
       if (compressed_size == 0) {
         ANIMAX_LOGE("Failed to find valid data descriptor for: " << file_name);
-        return false;
+        return UnzipResult::kFailed;
       }
 
       // Reset offset to data start
@@ -250,26 +251,31 @@ bool UnzipUtil::UnzipToPath(const std::string& src_path,
             zip_data.begin() + offset,
             zip_data.begin() + offset + compressed_size);
         if (Decompress(compressed_data, decompressed_data) != 0) {
-          return false;
+          return UnzipResult::kFailed;
         }
         break;
       }
       default:
         ANIMAX_LOGE("Unsupported compression method: "
                     << compression_method << " for file: " << file_name);
-        return false;
+        return UnzipResult::kFailed;
     }
 
     std::ofstream out_file(full_path, std::ios::binary);
     if (!out_file.is_open()) {
       ANIMAX_LOGE("Failed to open output file: " << full_path);
-      return false;
+      return UnzipResult::kFailed;
     }
 
     out_file.write(decompressed_data.data(), decompressed_data.size());
     out_file.close();
+    if (!out_file) {
+      ANIMAX_LOGE("Failed to write output file: " << full_path);
+      return UnzipResult::kFailed;
+    }
 
     ANIMAX_LOGI("Unzip file success: " << full_path);
+    extracted = true;
 
     offset += compressed_size;
 
@@ -281,7 +287,12 @@ bool UnzipUtil::UnzipToPath(const std::string& src_path,
     }
   }
 
-  return true;
+  return UnzipResult::kSuccess;
+}
+
+bool UnzipUtil::UnzipToPath(const std::string& src_path,
+                            const std::string& target_path) {
+  return Unzip(src_path, target_path) == UnzipResult::kSuccess;
 }
 
 }  // namespace animax
