@@ -9,6 +9,7 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
+import com.lynx.animax.service.AnimaXCommonSettingService;
 import com.lynx.animax.service.IAnimaXSettingService;
 import com.lynx.animax.util.AnimaX;
 import com.lynx.animax.util.AnimaXLog;
@@ -277,6 +278,9 @@ public class PersistentSettingsManager {
       mEmptyReadAttempts.remove(key);
       mSyncedKeys.add(key);
     } else {
+      if (remoteService.getClass() == AnimaXCommonSettingService.class) {
+        return;
+      }
       int attempts = recordEmptyReadAttempt(key);
       if (attempts == 1) {
         AnimaXLog.d(TAG,

@@ -4,10 +4,12 @@
 
 #import <AnimaX/AnimaXImageView.h>
 #import <AnimaX/AnimaXView.h>
+#import <AnimaX/DefaultAnimaXSettingService.h>
 
 #import <XCTest/XCTest.h>
 #import <objc/runtime.h>
 
+#import "AnimaXContext+Internal.h"
 #import "AnimaXSurfaceDrawable+Internal.h"
 
 #pragma mark Test Classes
@@ -342,6 +344,141 @@ static NSString *TestEasyLottieJson() {
 - (void)testPlayerDelegateImage {
   [self createViewIsImageView:YES];
   [self generalTestPlayerDelegate];
+}
+
+@end
+
+@interface AnimaXTestSettingService : DefaultAnimaXSettingService
+@end
+
+// Use the real service methods with a separate instance so provider registration stays isolated.
+static AnimaXTestSettingService *testSettingService;
+
+@implementation AnimaXTestSettingService
+
++ (instancetype)sharedInstance {
+  return testSettingService;
+}
+
+@end
+
+@interface AnimaXSettingsTest : XCTestCase
+@end
+
+@implementation AnimaXSettingsTest
+
+- (void)setUp {
+  [super setUp];
+  testSettingService = [[AnimaXTestSettingService alloc] init];
+}
+
+- (void)tearDown {
+  testSettingService = nil;
+  [super tearDown];
+}
+
+- (AnimaXContext *)contextWithSettings:(NSDictionary<NSString *, NSObject *> *)values {
+  [AnimaXTestSettingService setMockValues:values];
+  AnimaXContext *context = [AnimaXContext contextWithDefaultAbility];
+  [context.ability registerService:@protocol(AnimaXSettingService) withImpl:testSettingService];
+  return context;
+}
+
+- (void)testNativeContextFindsDefaultSettingsService {
+  AnimaXContext *context = [AnimaXContext contextWithDefaultAbility];
+  id service = [context.ability getService:@protocol(AnimaXSettingService)];
+  XCTAssertTrue([service isKindOfClass:DefaultAnimaXSettingService.class]);
+}
+
+- (void)testMockWinsOverABAndHostSettings {
+  __block NSUInteger abReads = 0;
+  __block NSUInteger hostReads = 0;
+  XCTAssertTrue([AnimaXTestSettingService setABExperimentProviderIfUnset:^id(NSString *key) {
+    ++abReads;
+    return @"ab";
+  }]);
+  [AnimaXTestSettingService setHostSettingProvider:^id(NSString *key) {
+    ++hostReads;
+    return @"host";
+  }];
+  [AnimaXTestSettingService setMockValues:@{@"playback" : @"mock"}];
+
+  XCTAssertEqualObjects([testSettingService settingValueForKey:@"playback"], @"mock");
+  XCTAssertEqual(abReads, 0u);
+  XCTAssertEqual(hostReads, 0u);
+
+  [AnimaXTestSettingService setMockValues:@{}];
+  XCTAssertEqualObjects([testSettingService settingValueForKey:@"playback"], @"ab");
+  XCTAssertEqual(abReads, 1u);
+  XCTAssertEqual(hostReads, 0u);
+}
+
+- (void)testMissingABFallsBackToHostSettings {
+  NSArray<NSString *> *models = @[ @"modelA", @"modelB" ];
+  [AnimaXTestSettingService setHostSettingProvider:^id(NSString *key) {
+    return [key isEqualToString:@"missing"] ? nil : models;
+  }];
+  XCTAssertTrue([AnimaXTestSettingService setABExperimentProviderIfUnset:^id(NSString *key) {
+    return [key isEqualToString:@"nullAB"] ? NSNull.null : nil;
+  }]);
+
+  XCTAssertEqualObjects([testSettingService settingValueForKey:@"nilAB"], models);
+  XCTAssertEqualObjects([testSettingService settingValueForKey:@"nullAB"], models);
+  XCTAssertNil([testSettingService settingValueForKey:@"missing"]);
+}
+
+- (void)testABRegistrationKeepsFirstProvider {
+  XCTAssertFalse([AnimaXTestSettingService setABExperimentProviderIfUnset:nil]);
+  XCTAssertTrue([AnimaXTestSettingService setABExperimentProviderIfUnset:^id(NSString *key) {
+    return @"first";
+  }]);
+  XCTAssertFalse([AnimaXTestSettingService setABExperimentProviderIfUnset:^id(NSString *key) {
+    return @"second";
+  }]);
+  XCTAssertEqualObjects([testSettingService settingValueForKey:@"playback"], @"first");
+}
+
+- (void)testCloudValuesApplyToUnsetPlaybackOptions {
+  AnimaXContext *context = [self contextWithSettings:@{
+    @"ANIMAX_DISABLE_PLAYBACK_ON_ASSET_LOAD_FAILURE" : @"1",
+    @"ANIMAX_ENABLE_DOWNSAMPLE_VIDEO" : @"TrUE",
+    @"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT" : @YES,
+  }];
+
+  [context applyPlaybackSettingsDefaults];
+
+  XCTAssertTrue(context.disablePlaybackOnAssetLoadFailure);
+  XCTAssertTrue(context.enableDownsampleVideo);
+  XCTAssertTrue(context.enableResourceLoadReporting);
+}
+
+- (void)testExplicitPlaybackOptionsWinOverCloudValues {
+  AnimaXContext *context = [self contextWithSettings:@{
+    @"ANIMAX_DISABLE_PLAYBACK_ON_ASSET_LOAD_FAILURE" : @YES,
+    @"ANIMAX_ENABLE_DOWNSAMPLE_VIDEO" : @NO,
+    @"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT" : @1,
+  }];
+  context.disablePlaybackOnAssetLoadFailure = NO;
+  context.enableDownsampleVideo = YES;
+
+  [context applyPlaybackSettingsDefaults];
+
+  XCTAssertFalse(context.disablePlaybackOnAssetLoadFailure);
+  XCTAssertTrue(context.enableDownsampleVideo);
+  XCTAssertTrue(context.enableResourceLoadReporting);
+}
+
+- (void)testMissingAndInvalidPlaybackOptionsStayDisabled {
+  AnimaXContext *context = [self contextWithSettings:@{
+    @"ANIMAX_DISABLE_PLAYBACK_ON_ASSET_LOAD_FAILURE" : @2,
+    @"ANIMAX_ENABLE_DOWNSAMPLE_VIDEO" : @"yes",
+  }];
+
+  [context applyPlaybackSettingsDefaults];
+
+  XCTAssertFalse(context.disablePlaybackOnAssetLoadFailure);
+  XCTAssertFalse(context.enableDownsampleVideo);
+  XCTAssertFalse(context.enableResourceLoadReporting);
 }
 
 @end

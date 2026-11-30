@@ -3,7 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <AnimaX/AnimaXServiceCenter.h>
+#import <AnimaX/DefaultAnimaXSettingService.h>
 #include "src/base/log/log.h"
+
+@interface DefaultAnimaXSettingService (Private)
++ (instancetype)sharedInstance;
+@end
 
 @interface AnimaXServiceCenter ()
 @property(nonatomic, strong)
@@ -60,6 +65,14 @@
                         protocol:(Protocol *)proto
                         withImpl:(id<AnimaXService>)impl {
   if (!proto || !impl || !scope) {
+    return;
+  }
+
+  if ([proto isEqual:@protocol(AnimaXSettingService)] &&
+      [scope isEqual:[AnimaXServiceScope defaultScope]] &&
+      impl != [DefaultAnimaXSettingService sharedInstance]) {
+    ANIMAX_LOGE("Do not register AnimaXSettingService globally in the default scope. "
+                "Configure providers on DefaultAnimaXSettingService instead.");
     return;
   }
 
