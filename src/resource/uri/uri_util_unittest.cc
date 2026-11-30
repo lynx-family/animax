@@ -80,6 +80,22 @@ TEST(UriUtilTest, ParseUriInfoMainResourceBaseUri) {
       "http://example.com/path/subpath/",
       ParseUriMainResourceBaseUri("http://example.com/path/subpath/file.txt"));
   EXPECT_EQ("", ParseUriMainResourceBaseUri(""));
+  // The query and fragment of a URL do not move its base.
+  EXPECT_EQ(
+      "https://example.com/path/",
+      ParseUriMainResourceBaseUri(
+          "https://example.com/path/data.json?redirect=https://cdn.com/a/b"));
+  EXPECT_EQ(
+      "https://example.com/path/",
+      ParseUriMainResourceBaseUri("https://example.com/path/data.json#a/b"));
+  EXPECT_EQ(
+      "https://example.com/path/",
+      ParseUriMainResourceBaseUri("https://example.com/path/data.json?v=1"));
+  // A plain file path keeps '?' and '#' as part of its names.
+  EXPECT_EQ("/user/tmp?x/", ParseUriMainResourceBaseUri("/user/tmp?x/2.json"));
+  EXPECT_EQ("/user/tmp#x/", ParseUriMainResourceBaseUri("/user/tmp#x/2.json"));
+  EXPECT_EQ("/user/a://b?x/",
+            ParseUriMainResourceBaseUri("/user/a://b?x/2.json"));
 }
 
 TEST(UriUtilTest, ConcatenatesPaths) {
