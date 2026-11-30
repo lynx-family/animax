@@ -56,6 +56,9 @@ class AnimaXMainController {
   void NotifyInstallationFrameEvent(Event event, uint64_t installation_id);
   void NotifyInstallationError(EventError error, const std::string& message,
                                uint64_t installation_id);
+  void NotifyInstallationWarning(EventWarning warning,
+                                 const std::string& message,
+                                 uint64_t installation_id);
   bool IsCurrentInstallation(uint64_t installation_id) const;
   void OnCompositionInstalled(uint64_t installation_id);
   void NotifyFpsEvent(double fps, int32_t max_drop);

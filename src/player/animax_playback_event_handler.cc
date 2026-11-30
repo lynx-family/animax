@@ -129,7 +129,13 @@ void AnimaXPlaybackEventHandler::OnLayerError(const EventError err,
 
 void AnimaXPlaybackEventHandler::OnLayerWarning(
     const EventWarning warning, const std::string& warning_msg) {
-  OnWarning(warning, warning_msg);
+  auto controller_actor = weak_controller_actor_.lock();
+  if (controller_actor) {
+    controller_actor->Act(
+        [warning, warning_msg, id = installation_id_.load()](auto& controller) {
+          controller->NotifyInstallationWarning(warning, warning_msg, id);
+        });
+  }
 }
 
 void AnimaXPlaybackEventHandler::OnFps(float fps,

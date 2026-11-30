@@ -208,8 +208,9 @@ CompositionBindingError AnimaXPlayer::ValidateCompositionBinding(
   if (!binding_state_->valid) {
     return {"Destroyed", "The component has been destroyed"};
   }
-  if (request->phase_ != CompositionBindingRequest::Phase::kPending ||
-      request->id_ != binding_state_->latest_request_id) {
+  // A newer request fails the pending one under this lock, so only the latest
+  // request can still be pending.
+  if (request->phase_ != CompositionBindingRequest::Phase::kPending) {
     return {"Superseded", "The binding request is no longer pending"};
   }
   if (!std::isfinite(scale) || scale <= 0 || scale != scale_) {

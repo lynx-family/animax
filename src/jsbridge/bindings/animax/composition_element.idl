@@ -16,11 +16,13 @@ interface CompositionElement {
     void getLayerProperty(long type, ByteString layerName, OnLayerPropertyCallback callback);
 
     // requestId belongs to this actual Player instance. Success means native
-    // installation; display readiness remains a separate ready event.
-    void updateComposition(Composition composition, double requestId, OnAssetsPreparedCallback callback);
+    // installation; display readiness remains a separate ready event. Both
+    // entries take the raw requestId so they validate it the same way, without
+    // converting other types to numbers.
+    void updateComposition(Composition composition, any requestId, OnAssetsPreparedCallback callback);
     // Cancel the matching updateComposition request. The original callback
     // reports the outcome; returning here does not mean cancellation won over
-    // installation. Keep the raw argument for caller-Env validation and errors.
+    // installation. Errors are thrown in the caller's Env.
     void cancelCompositionBinding(any requestId);
 
     void play();

@@ -53,8 +53,8 @@ class AnimaXEventDispatcher {
    * @param warning Warning code.
    * @param warning_msg Warning message string.
    */
-  void NotifyWarning(const EventWarning warning,
-                     const std::string& warning_msg);
+  void NotifyWarning(const EventWarning warning, const std::string& warning_msg,
+                     uint64_t installation_id = 0);
   /**
    * Notify a frame event with current frame.
    * @param event Event type.
