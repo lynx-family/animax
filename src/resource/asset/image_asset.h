@@ -8,6 +8,7 @@
 #include <string>
 
 #include "include/resource/bitmap.h"
+#include "include/resource/uri_info.h"
 #include "src/render/image.h"
 #include "src/resource/asset/asset.h"
 #include "src/resource/asset/image_asset_model.h"
@@ -51,7 +52,7 @@ class ImageAsset : public BaseAsset<ImageAsset> {
   bool IsPolyfill() const;
 
   /**
-   * Sets the bitmap data for the image asset.
+   * Sets the bitmap data and clears the previous bitmap's reload URI.
    *
    * @param bitmap Unique pointer to a Bitmap object representing the image
    * data.
@@ -83,6 +84,12 @@ class ImageAsset : public BaseAsset<ImageAsset> {
    */
   void ResetModel(ImageAssetModel info);
 
+  bool HasBitmap() const { return bitmap_ != nullptr; }
+  // Preserve the resolved source so a newer composition or polyfill cannot
+  // redirect recovery of an image that is still displayed.
+  const UriInfo& ReloadUri() const { return reload_uri_; }
+  void SetReloadUri(UriInfo uri) { reload_uri_ = std::move(uri); }
+
  private:
   // Temporary friend class allowed to fetch resources; to be removed after
   // refactoring.
@@ -91,6 +98,7 @@ class ImageAsset : public BaseAsset<ImageAsset> {
   ImageAssetModel model_{};
   std::unique_ptr<Bitmap> bitmap_;
   std::unique_ptr<Image> image_;
+  UriInfo reload_uri_;
 };
 
 }  // namespace animax
