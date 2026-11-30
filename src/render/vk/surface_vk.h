@@ -14,7 +14,8 @@ namespace animax {
 
 class SurfaceVk : public Surface {
  public:
-  SurfaceVk(skity::GPUNativeWindowVK* native_window, bool enable_anti_aliasing);
+  SurfaceVk(skity::GPUNativeWindowVK* native_window, bool enable_anti_aliasing,
+            UploadedImages* uploaded_images = nullptr);
 
   ~SurfaceVk() override = default;
 
@@ -26,6 +27,18 @@ class SurfaceVk : public Surface {
 
   void Destroy() override;
 
+  skity::GPUPresenterStatus GetStatus() const { return status_; }
+  void SetAntiAliasing(bool enabled) { enable_anti_aliasing_ = enabled; }
+
+  bool NeedsRecovery() const {
+    return status_ == skity::GPUPresenterStatus::kNeedRecreate ||
+           status_ == skity::GPUPresenterStatus::kDeviceLost;
+  }
+
+  // Discard only when retiring the native window as well. An acquired image
+  // cannot be reused without presentation or destruction of its swapchain.
+  void Discard();
+
  private:
   // Submits and presents the pending frame surface, or discards it when it no
   // longer belongs to the active presenter (a resize retired that presenter
@@ -36,6 +49,7 @@ class SurfaceVk : public Surface {
   skity::GPUNativeWindowVK* native_window_;
 
   bool enable_anti_aliasing_;
+  UploadedImages* uploaded_images_;
 
   std::unique_ptr<skity::GPUSurface> frame_surface_ = {};
 
@@ -44,6 +58,8 @@ class SurfaceVk : public Surface {
   skity::GPUPresenter* frame_presenter_ = nullptr;
 
   std::unique_ptr<Canvas> wrap_;
+
+  skity::GPUPresenterStatus status_ = skity::GPUPresenterStatus::kSuccess;
 };
 
 }  // namespace animax

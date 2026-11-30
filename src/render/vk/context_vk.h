@@ -5,18 +5,54 @@
 #ifndef ANIMAX_SRC_RENDER_VK_CONTEXT_VK_H_
 #define ANIMAX_SRC_RENDER_VK_CONTEXT_VK_H_
 
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <utility>
+
 #include "skity/gpu/gpu_context.hpp"
+#include "src/resource/asset/image_asset.h"
 
 namespace lynx {
 namespace animax {
 
+// The Android windows on one GPU thread share Current(). A factory lets
+// desktop tests exercise the same lifecycle without loading a Vulkan driver.
 class ContextVk final {
  public:
-  ContextVk() = delete;
+  using Factory = std::function<std::shared_ptr<skity::GPUContext>()>;
+  enum class InvalidationPhase { kWindow, kResource };
 
-  ~ContextVk() = delete;
+  static ContextVk& Current();
+  explicit ContextVk(Factory factory) : factory_(std::move(factory)) {}
+  ContextVk(const ContextVk&) = delete;
+  ContextVk& operator=(const ContextVk&) = delete;
 
-  static std::shared_ptr<skity::GPUContext> GetGPUContext();
+  std::shared_ptr<skity::GPUContext> GetGPUContext(bool retry_failed = false);
+  uint64_t Generation() const { return generation_; }
+  UploadedImages& Images() { return images_; }
+  void Invalidate(skity::GPUContext* context, uint64_t generation);
+  void OnFramePresented(skity::GPUContext* context, uint64_t generation);
+  uint64_t AddInvalidationCallback(
+      skity::GPUContext* context, uint64_t generation,
+      std::function<void()> callback,
+      InvalidationPhase phase = InvalidationPhase::kResource);
+  void RemoveInvalidationCallback(uint64_t id);
+
+ private:
+  enum class State { kReady, kReplacing, kBusy, kFailed };
+  using Callbacks = std::map<uint64_t, std::function<void()>>;
+  static void Notify(Callbacks& owners);
+  bool IsCurrent(skity::GPUContext* context, uint64_t generation) const;
+
+  Factory factory_;
+  std::shared_ptr<skity::GPUContext> context_;
+  UploadedImages images_;
+  State state_ = State::kReady;
+  uint64_t generation_ = 0;
+  uint64_t next_id_ = 1;
+  Callbacks windows_, resources_;
 };
 
 }  // namespace animax

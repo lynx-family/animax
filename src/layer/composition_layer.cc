@@ -160,6 +160,15 @@ void CompositionLayer::DrawLayerInner(Canvas& canvas, Matrix& matrix,
   }
 }
 
+void CompositionLayer::ResetRenderEnvironment() {
+  for (auto& layer : layers_) {
+    layer->ResetRenderEnvironment();
+  }
+  for (auto& layer : matte_target_layers_) {
+    layer->ResetRenderEnvironment();
+  }
+}
+
 void CompositionLayer::SetProgress(float progress) {
   BaseLayer::SetProgress(progress);
 

@@ -49,7 +49,7 @@ void ImageLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
 
 void ImageLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
                            int32_t parent_alpha) {
-  auto image = GetImage(canvas.GetRealContext());
+  auto image = GetImage(canvas.GetRealContext(), canvas.GetUploadedImages());
   if (image == nullptr) {
     return;
   }
@@ -75,9 +75,11 @@ void ImageLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
   canvas.Restore();
 }
 
-Image* ImageLayer::GetImage(RealContext* real_context) {
+Image* ImageLayer::GetImage(RealContext* real_context,
+                            UploadedImages* uploads) {
   if (image_asset_) {
-    return image_asset_->GetImage(real_context);
+    return uploads ? uploads->GetImage(image_asset_, real_context)
+                   : image_asset_->GetImage(real_context);
   }
 
   return nullptr;

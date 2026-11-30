@@ -11,6 +11,7 @@
 
 namespace lynx {
 namespace animax {
+class AnimaXCompositionLoader;
 class AnimaXRenderer;
 class AnimaXMainController;
 class AnimaXAbility;
@@ -19,6 +20,7 @@ struct AnimaXPlayerContext
     : public std::enable_shared_from_this<AnimaXPlayerContext> {
   std::weak_ptr<shell::LynxActor<AnimaXRenderer>> weak_renderer_actor;
   std::weak_ptr<shell::LynxActor<AnimaXMainController>> weak_main_controller;
+  std::weak_ptr<shell::LynxActor<AnimaXCompositionLoader>> weak_loader_actor;
   std::weak_ptr<AnimaXAbility> weak_ability;
   std::weak_ptr<AnimaXPlayer> weak_player;
   bool disable_render_in_background = false;

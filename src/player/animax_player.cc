@@ -296,6 +296,7 @@ void AnimaXPlayer::Init(AnimaXPlayerBuilder& builder) {
   player_context_ = std::make_shared<AnimaXPlayerContext>();
   player_context_->weak_renderer_actor = renderer_actor_;
   player_context_->weak_main_controller = controller_actor_;
+  player_context_->weak_loader_actor = loader_actor_;
   player_context_->weak_ability = ability_;
   player_context_->weak_player = weak_from_this();
   player_context_->disable_render_in_background =

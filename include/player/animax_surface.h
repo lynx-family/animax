@@ -6,7 +6,9 @@
 #define ANIMAX_INCLUDE_PLAYER_ANIMAX_SURFACE_H_
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <utility>
 
 #include "base/include/closure.h"
 #include "include/base/macros.h"
@@ -19,6 +21,9 @@ namespace lynx {
 namespace animax {
 class Canvas;
 class Content;
+
+// Destroy on the owning GPU thread, after releasing the owner's GPU resources.
+using RenderEnvironmentSubscription = ::fml::ScopedCleanupClosure;
 
 /// enum type to specify AnimaX backend type
 enum class AnimaXBackend {
@@ -39,6 +44,8 @@ enum class AnimaXBackend {
 
 class ANIMAX_EXPORT AnimaXSurface {
  public:
+  enum class PresentResult { kSuccess, kNeedRecreate, kFailed };
+
   AnimaXSurface(int32_t width, int32_t height)
       : width_{width}, height_{height} {}
 
@@ -52,6 +59,22 @@ class ANIMAX_EXPORT AnimaXSurface {
   int32_t Height() const { return height_; }
 
   virtual bool Valid() const = 0;
+
+  // Rebuild the rendering environment without acquiring a frame.
+  virtual bool RecoverRenderEnvironment(bool retry_failed = false) {
+    return Valid();
+  }
+  virtual std::unique_ptr<RenderEnvironmentSubscription>
+  SubscribeRenderEnvironment(std::function<void()> callback) {
+    return nullptr;
+  }
+
+  // Backends that report presentation failures can distinguish a window
+  // rebuild from a failed frame.
+  virtual PresentResult PresentFrame() {
+    Flush();
+    return PresentResult::kSuccess;
+  }
 
  protected:
   void Resize(float width, float height) {

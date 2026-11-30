@@ -37,6 +37,13 @@ void AlphaVideoLayer::Init() {
   AttachAssetOnce();
 }
 
+void AlphaVideoLayer::ResetRenderEnvironment() {
+  has_attach_ = false;
+  image_.reset();
+  video_shader_.reset();
+  video_player_.reset();
+}
+
 void AlphaVideoLayer::AttachAssetOnce() {
   ThreadAssert::Assert(ThreadAssert::Type::kGPU);
   auto context = weak_context_.lock();
@@ -152,10 +159,7 @@ void AlphaVideoLayer::UpdateDownsampleSize(int32_t canvas_width,
       downsample_height != downsample_height_) {
     downsample_width_ = downsample_width;
     downsample_height_ = downsample_height;
-    has_attach_ = false;
-    image_.reset();
-    video_shader_.reset();
-    video_player_.reset();
+    ResetRenderEnvironment();
 
     ANIMAX_LOGI("UpdateDownsampleSize: " << downsample_width_ << "*"
                                          << downsample_height_);

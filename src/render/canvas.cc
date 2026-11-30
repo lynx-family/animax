@@ -16,8 +16,13 @@ namespace lynx {
 namespace animax {
 
 Canvas::Canvas(skity::Canvas *canvas, int32_t width, int32_t height,
-               skity::GPUContext *context, skity::GPUSurface *surface)
-    : canvas_(canvas), width_(width), height_(height), surface_(surface) {
+               skity::GPUContext *context, skity::GPUSurface *surface,
+               UploadedImages *uploaded_images)
+    : canvas_(canvas),
+      width_(width),
+      height_(height),
+      surface_(surface),
+      uploaded_images_(uploaded_images) {
   if (context) {
     real_context_ = std::unique_ptr<RealContext>(new RealContext(context));
   }
