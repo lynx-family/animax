@@ -34,6 +34,7 @@ animax_framework_public_headers = [
   "service/AnimaXServiceCenter.h",
   "service/AnimaXServiceRegistry.h",
   "service/AnimaXServiceScope.h",
+  "service/AnimaXSettingService.h",
   "surface/AnimaXRenderTypes.h",
   "surface/AnimaXSurfaceDrawable.h",
   "util/AnimaX.h",

@@ -81,7 +81,7 @@
 
 - (void)loadJson:(NSString *)json completion:(AnimaXCompositionCompletionBlock)completion {
   AnimaXContext *context =
-      [[AnimaXContext alloc] initWithAbility:[[DefaultAnimaXAbility alloc] init]];
+      [AnimaXContext contextForResourceLoadingWithAbility:[[DefaultAnimaXAbility alloc] init]];
   [self loadJson:json withContext:context completion:completion];
 }
 
@@ -101,7 +101,7 @@
 
 - (void)loadUri:(NSString *)uri completion:(AnimaXCompositionCompletionBlock)completion {
   AnimaXContext *context =
-      [[AnimaXContext alloc] initWithAbility:[[DefaultAnimaXAbility alloc] init]];
+      [AnimaXContext contextForResourceLoadingWithAbility:[[DefaultAnimaXAbility alloc] init]];
   [self loadUri:uri withContext:context completion:completion];
 }
 
