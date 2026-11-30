@@ -47,8 +47,7 @@ PreloadedAssetResponse PrepareAsset(ResourceType type,
       const uint64_t pixels =
           static_cast<uint64_t>(bitmap->Width()) * bitmap->Height();
       const auto bytes_per_pixel = bitmap->BytesPerPixel();
-      if (!bytes_per_pixel ||
-          pixels > (std::numeric_limits<int64_t>::max() - sizeof(Bitmap)) /
+      if (pixels > (std::numeric_limits<int64_t>::max() - sizeof(Bitmap)) /
                        bytes_per_pixel) {
         result.result.error = {kInvalidImageData,
                                "Image memory size is out of range"};

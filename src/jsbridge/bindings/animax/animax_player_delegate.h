@@ -91,7 +91,7 @@ class AnimaXPlayerDelegate : public binding::ImplBase {
   // Only the checked module factory supplies an instance token. The legacy
   // public constructor remains usable for its original property/play methods.
   void UpdateComposition(
-      Composition* composition, double request_id,
+      Composition* composition, const Napi::Value& request_id,
       std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
   void CancelCompositionBinding(const Napi::Value& request_id);
 

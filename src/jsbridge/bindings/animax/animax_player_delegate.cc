@@ -93,6 +93,21 @@ void UpdateProperty(std::weak_ptr<AnimaXPlayer> player,
   update_method(shared_player, std::move(request));
 }
 
+// Reads a requestId from the raw JS value without converting other types, so
+// updateComposition and cancelCompositionBinding accept exactly the same input.
+bool ReadRequestId(const Napi::Value& value, uint64_t& request_id) {
+  if (!value.IsNumber()) {
+    return false;
+  }
+  const double number = value.As<Napi::Number>().DoubleValue();
+  if (!std::isfinite(number) || number < 1 || number > 9007199254740991.0 ||
+      std::floor(number) != number) {
+    return false;
+  }
+  request_id = static_cast<uint64_t>(number);
+  return true;
+}
+
 }  // namespace
 
 std::unique_ptr<AnimaXPlayerDelegate> AnimaXPlayerDelegate::Create(
@@ -208,13 +223,14 @@ void AnimaXPlayerDelegate::SubmitResourcePropertiesUpdate(
 }
 
 void AnimaXPlayerDelegate::UpdateComposition(
-    Composition* composition, double request_id,
+    Composition* composition, const Napi::Value& request_id_value,
     std::unique_ptr<NapiOnAssetsPreparedCallback> callback) {
   // The callback was constructed by this invocation's IDL entry. A shared JS
   // context can expose a receiver from another Env; reject before using its
   // runner, acquiring Composition references, or registering a Player request.
   auto env = callback->Env(nullptr);
   auto player = weak_player_.lock();
+  uint64_t request_id = 0;
   CompositionBindingError error;
   if (NapiEnv() != env || composition->NapiEnv() != env) {
     error = {"HostMismatch",
@@ -222,9 +238,7 @@ void AnimaXPlayerDelegate::UpdateComposition(
   } else if (!instance_token_) {
     error = {"UnsupportedCapability",
              "Use the checked CompositionElement factory"};
-  } else if (!std::isfinite(request_id) || request_id < 1 ||
-             request_id > 9007199254740991.0 ||
-             std::floor(request_id) != request_id) {
+  } else if (!ReadRequestId(request_id_value, request_id)) {
     error = {"InvalidArgument", "requestId must be a positive safe integer"};
   } else if (!player) {
     error = {"Destroyed", "The player is unavailable"};
@@ -255,8 +269,7 @@ void AnimaXPlayerDelegate::UpdateComposition(
     });
     return;
   }
-  composition->Bind(std::move(player), static_cast<uint64_t>(request_id),
-                    std::move(callback));
+  composition->Bind(std::move(player), request_id, std::move(callback));
 }
 
 void AnimaXPlayerDelegate::CancelCompositionBinding(
@@ -277,12 +290,8 @@ void AnimaXPlayerDelegate::CancelCompositionBinding(
     return fail("UnsupportedCapability",
                 "Use the checked CompositionElement factory");
   }
-  if (!request_id_value.IsNumber()) {
-    return fail("InvalidArgument", "requestId must be a positive safe integer");
-  }
-  const auto request_id = request_id_value.As<Napi::Number>().DoubleValue();
-  if (!std::isfinite(request_id) || request_id < 1 ||
-      request_id > 9007199254740991.0 || std::floor(request_id) != request_id) {
+  uint64_t request_id = 0;
+  if (!ReadRequestId(request_id_value, request_id)) {
     return fail("InvalidArgument", "requestId must be a positive safe integer");
   }
   auto player = weak_player_.lock();
@@ -294,7 +303,7 @@ void AnimaXPlayerDelegate::CancelCompositionBinding(
   if (!error.IsSuccess()) {
     return fail(error.code, error.message);
   }
-  player->CancelCompositionBinding(static_cast<uint64_t>(request_id));
+  player->CancelCompositionBinding(request_id);
 }
 
 void AnimaXPlayerDelegate::Play() {

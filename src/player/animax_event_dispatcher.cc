@@ -170,7 +170,8 @@ void AnimaXEventDispatcher::NotifyTap(
 }
 
 void AnimaXEventDispatcher::NotifyWarning(const EventWarning warning,
-                                          const std::string& warning_msg) {
+                                          const std::string& warning_msg,
+                                          uint64_t installation_id) {
   auto player = weak_player_.lock();
   if (!player) {
     return;
@@ -181,6 +182,7 @@ void AnimaXEventDispatcher::NotifyWarning(const EventWarning warning,
       << " source: " << controller_.GetCurrentSrc();
   auto params =
       std::unique_ptr<WarningParams>(new WarningParams(warning, oss.str()));
+  params->installation_id = installation_id;
   NotifyEvent(Event::kWarning, std::move(params));
 }
 

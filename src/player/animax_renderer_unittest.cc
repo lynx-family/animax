@@ -4,9 +4,15 @@
 
 #include "src/player/animax_renderer.h"
 
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/include/lynx_actor.h"
 #include "gmock/gmock.h"
@@ -14,6 +20,7 @@
 #include "include/player/animax_player.h"
 #include "include/player/animax_player_builder.h"
 #include "include/player/animax_surface.h"
+#include "include/player/vsync_monitor.h"
 #include "include/property/property_update_request.h"
 #include "src/layer/composition_layer.h"
 #include "src/model/composition_model.h"
@@ -477,4 +484,344 @@ TEST_F(AnimaXRendererTest, UpdateSurface_WithExistingSurface_UpdatesCorrectly) {
   renderer_->UpdateSurface(std::move(update_factory));
   EXPECT_EQ(renderer_->GetWidth(), 800.0);
   EXPECT_EQ(renderer_->GetHeight(), 600.0);
+}
+
+TEST_F(AnimaXRendererTest,
+       IsCurrentInstallation_WithoutPlayer_AcceptsOnlySrcContent) {
+  // src/json content has installation ID 0 and needs no Player lookup.
+  EXPECT_TRUE(renderer_->IsCurrentInstallation(0));
+  EXPECT_FALSE(renderer_->IsCurrentInstallation(1));
+
+  renderer_->MarkDestroyed();
+  EXPECT_FALSE(renderer_->IsCurrentInstallation(0));
+}
+
+namespace {
+
+constexpr auto kBindingTimeout = std::chrono::seconds(5);
+
+// Keeps an installed composition at its first frame.
+class IdleVSyncMonitor final : public VSyncMonitor {
+ public:
+  void AsyncRequestVSync(Callback) override {}
+  void RequestVSync(Callback) override {}
+};
+
+struct BindingCompletion {
+  bool success = false;
+  std::string code;
+  std::string message;
+};
+
+// The renderer runs commits and completions on its own thread.
+struct BindingProbe {
+  std::vector<BindingCompletion> Completions() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return completions;
+  }
+
+  std::mutex mutex;
+  std::vector<BindingCompletion> completions;
+  std::atomic<int> commits{0};
+};
+
+std::shared_ptr<CompositionModel> MakeBindingModel(float end_frame) {
+  auto model = std::make_shared<CompositionModel>(1.0f);
+  model->Init(std::make_unique<RectF>(0, 0, 100, 100), 0.f, end_frame, 30.f,
+              false);
+  return model;
+}
+
+std::shared_ptr<CompositionBindingRequest> BeginBinding(
+    AnimaXPlayer& player, uint64_t id,
+    const std::shared_ptr<BindingProbe>& probe) {
+  return player.BeginCompositionBinding(
+      id, [probe](bool success, std::string code, std::string message) {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        probe->completions.push_back(
+            {success, std::move(code), std::move(message)});
+      });
+}
+
+CompositionBindingCommit MakeCommit(const std::shared_ptr<BindingProbe>& probe,
+                                    CompositionBindingCommitResult result) {
+  return [probe, result] {
+    ++probe->commits;
+    return result;
+  };
+}
+
+// Returns after the renderer has run every task submitted before the call.
+bool WaitForRenderer(AnimaXPlayer& player) {
+  auto done = std::make_shared<std::promise<void>>();
+  auto result = done->get_future();
+  player.RunAfterPendingRenderTasks([done] { done->set_value(); });
+  return result.wait_for(kBindingTimeout) == std::future_status::ready;
+}
+
+// Holds the renderer thread so that later submissions stay queued.
+class RendererBlocker {
+ public:
+  explicit RendererBlocker(AnimaXPlayer& player)
+      : released_(release_.get_future().share()) {
+    player.RunAfterPendingRenderTasks(
+        [released = released_] { released.wait_for(kBindingTimeout); });
+  }
+  ~RendererBlocker() { release_.set_value(); }
+
+ private:
+  std::promise<void> release_;
+  std::shared_future<void> released_;
+};
+
+void ExpectFailedOnce(BindingProbe& probe, const std::string& code) {
+  auto completions = probe.Completions();
+  ASSERT_EQ(1u, completions.size());
+  EXPECT_FALSE(completions[0].success);
+  EXPECT_EQ(code, completions[0].code);
+  EXPECT_FALSE(completions[0].message.empty());
+}
+
+}  // namespace
+
+class AnimaXRendererCompositionTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    player_ = AnimaXPlayerBuilder()
+                  .SetScale(1.0f)
+                  .SetVSyncMonitor(std::make_shared<IdleVSyncMonitor>())
+                  .Build();
+    player_->SetAutoplay(false);
+    // With a drawable Surface, the renderer initializes each installed model
+    // and reports its duration, which shows the model it holds.
+    player_->CreateSurface(
+        [] { return std::make_unique<MockAnimaXSurface>(100, 100); });
+  }
+
+  void TearDown() override {
+    player_->Destroy();
+    EXPECT_TRUE(WaitForRenderer(*player_));
+  }
+
+  // Attaches a preload host whose validity the test controls.
+  void AttachHost() {
+    player_->SetCompositionHost(
+        {}, [available = host_available_](std::function<void()> commit) {
+          if (!available->load()) {
+            return false;
+          }
+          commit();
+          return true;
+        });
+  }
+
+  void UseCompositionHost() {
+    ASSERT_TRUE(player_->SetCompositionMode(true));
+    AttachHost();
+  }
+
+  void Install(uint64_t id, std::shared_ptr<CompositionModel> model) {
+    auto probe = std::make_shared<BindingProbe>();
+    player_->SubmitComposition(BeginBinding(*player_, id, probe),
+                               MakeCommit(probe, {std::move(model), {}, {}}));
+    ASSERT_TRUE(WaitForRenderer(*player_));
+    auto completions = probe->Completions();
+    ASSERT_EQ(1u, completions.size());
+    ASSERT_TRUE(completions[0].success) << completions[0].code;
+    ASSERT_TRUE(player_->IsCurrentInstallation(id));
+  }
+
+  // Duration of the model the renderer initialized last.
+  double InstalledDurationMs() {
+    EXPECT_TRUE(WaitForRenderer(*player_));
+    return player_->GetDurationMs();
+  }
+
+  std::shared_ptr<std::atomic<bool>> host_available_ =
+      std::make_shared<std::atomic<bool>>(true);
+  std::shared_ptr<AnimaXPlayer> player_;
+};
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_WithoutHost_FailsUnsupportedCapability) {
+  ASSERT_TRUE(player_->SetCompositionMode(true));
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*player_, 1, probe);
+
+  player_->SubmitComposition(
+      request, MakeCommit(probe, {MakeBindingModel(30.f), {}, {}}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  ExpectFailedOnce(*probe, "UnsupportedCapability");
+  EXPECT_EQ(0, probe->commits.load());
+  EXPECT_FALSE(request->IsPending());
+  EXPECT_FALSE(player_->IsCurrentInstallation(1));
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_RequestOfAnotherPlayer_FailsInstanceMismatch) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  auto installed = MakeBindingModel(30.f);
+  ASSERT_NO_FATAL_FAILURE(Install(1, installed));
+  auto other = AnimaXPlayerBuilder().SetScale(1.0f).Build();
+  ASSERT_TRUE(other->SetCompositionMode(true));
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*other, 2, probe);
+  ASSERT_TRUE(request->IsPending());
+
+  player_->SubmitComposition(
+      request, MakeCommit(probe, {MakeBindingModel(60.f), {}, {}}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  ExpectFailedOnce(*probe, "InstanceMismatch");
+  EXPECT_EQ(0, probe->commits.load());
+  EXPECT_FALSE(request->IsPending());
+  EXPECT_FALSE(other->IsCurrentInstallation(2));
+  EXPECT_TRUE(player_->IsCurrentInstallation(1));
+  EXPECT_FALSE(player_->IsCurrentInstallation(2));
+  EXPECT_DOUBLE_EQ(installed->GetTimelineDurationMs(), InstalledDurationMs());
+  other->Destroy();
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_DestroyedWhileQueued_FailsDestroyedOnce) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*player_, 1, probe);
+  {
+    RendererBlocker blocker(*player_);
+    player_->SubmitComposition(
+        request, MakeCommit(probe, {MakeBindingModel(30.f), {}, {}}));
+    // Destroy fails the pending request before the renderer runs it.
+    player_->Destroy();
+  }
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  // The queued submission neither consumes the Composition nor reports again.
+  ExpectFailedOnce(*probe, "Destroyed");
+  EXPECT_EQ(0, probe->commits.load());
+  EXPECT_FALSE(request->IsPending());
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_SrcMode_FailsSourceConflict) {
+  // The component chose src/json loading; a host does not change that.
+  ASSERT_TRUE(player_->SetCompositionMode(false));
+  AttachHost();
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*player_, 1, probe);
+
+  player_->SubmitComposition(
+      request, MakeCommit(probe, {MakeBindingModel(30.f), {}, {}}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  ExpectFailedOnce(*probe, "SourceConflict");
+  EXPECT_EQ(0, probe->commits.load());
+  EXPECT_FALSE(request->IsPending());
+  EXPECT_FALSE(player_->IsCurrentInstallation(1));
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_ReplacedByNewerRequest_FailsSupersededOnce) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  auto installed = MakeBindingModel(30.f);
+  ASSERT_NO_FATAL_FAILURE(Install(1, installed));
+  auto older_probe = std::make_shared<BindingProbe>();
+  auto newer_probe = std::make_shared<BindingProbe>();
+  auto older = BeginBinding(*player_, 2, older_probe);
+  std::shared_ptr<CompositionBindingRequest> newer;
+  {
+    RendererBlocker blocker(*player_);
+    player_->SubmitComposition(
+        older, MakeCommit(older_probe, {MakeBindingModel(60.f), {}, {}}));
+    // A newer request fails the older one while its submission is queued.
+    newer = BeginBinding(*player_, 3, newer_probe);
+    ExpectFailedOnce(*older_probe, "Superseded");
+  }
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  // The older submission neither reports again nor replaces installation 1.
+  ExpectFailedOnce(*older_probe, "Superseded");
+  EXPECT_EQ(0, older_probe->commits.load());
+  EXPECT_FALSE(older->IsPending());
+  EXPECT_TRUE(player_->IsCurrentInstallation(1));
+  EXPECT_DOUBLE_EQ(installed->GetTimelineDurationMs(), InstalledDurationMs());
+
+  auto replacement = MakeBindingModel(90.f);
+  player_->SubmitComposition(newer,
+                             MakeCommit(newer_probe, {replacement, {}, {}}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  auto completions = newer_probe->Completions();
+  ASSERT_EQ(1u, completions.size());
+  EXPECT_TRUE(completions[0].success);
+  EXPECT_EQ(1, newer_probe->commits.load());
+  EXPECT_FALSE(player_->IsCurrentInstallation(2));
+  EXPECT_TRUE(player_->IsCurrentInstallation(3));
+  EXPECT_DOUBLE_EQ(replacement->GetTimelineDurationMs(), InstalledDurationMs());
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_CommitWithoutModel_FailsPreparationFailed) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  auto installed = MakeBindingModel(30.f);
+  ASSERT_NO_FATAL_FAILURE(Install(1, installed));
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*player_, 2, probe);
+
+  player_->SubmitComposition(request, MakeCommit(probe, {}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  ExpectFailedOnce(*probe, "PreparationFailed");
+  EXPECT_EQ(1, probe->commits.load());
+  EXPECT_FALSE(request->IsPending());
+  EXPECT_TRUE(player_->IsCurrentInstallation(1));
+  EXPECT_FALSE(player_->IsCurrentInstallation(2));
+  EXPECT_DOUBLE_EQ(installed->GetTimelineDurationMs(), InstalledDurationMs());
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_CommitError_ReportsCommitCode) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  auto installed = MakeBindingModel(30.f);
+  ASSERT_NO_FATAL_FAILURE(Install(1, installed));
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*player_, 2, probe);
+
+  // A commit that reports a code is not installed, even with a model.
+  player_->SubmitComposition(
+      request, MakeCommit(probe, {MakeBindingModel(60.f), "ResourceNotFound",
+                                  "The slot is missing"}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  auto completions = probe->Completions();
+  ASSERT_EQ(1u, completions.size());
+  EXPECT_FALSE(completions[0].success);
+  EXPECT_EQ("ResourceNotFound", completions[0].code);
+  EXPECT_EQ("The slot is missing", completions[0].message);
+  EXPECT_EQ(1, probe->commits.load());
+  EXPECT_TRUE(player_->IsCurrentInstallation(1));
+  EXPECT_FALSE(player_->IsCurrentInstallation(2));
+  EXPECT_DOUBLE_EQ(installed->GetTimelineDurationMs(), InstalledDurationMs());
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_HostInvalidated_FailsEnvironmentUnavailable) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  auto installed = MakeBindingModel(30.f);
+  ASSERT_NO_FATAL_FAILURE(Install(1, installed));
+  host_available_->store(false);
+  auto probe = std::make_shared<BindingProbe>();
+  auto request = BeginBinding(*player_, 2, probe);
+
+  player_->SubmitComposition(
+      request, MakeCommit(probe, {MakeBindingModel(60.f), {}, {}}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+
+  ExpectFailedOnce(*probe, "EnvironmentUnavailable");
+  EXPECT_EQ(0, probe->commits.load());
+  EXPECT_FALSE(request->IsPending());
+  EXPECT_TRUE(player_->IsCurrentInstallation(1));
+  EXPECT_FALSE(player_->IsCurrentInstallation(2));
+  EXPECT_DOUBLE_EQ(installed->GetTimelineDurationMs(), InstalledDurationMs());
 }

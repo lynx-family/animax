@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <deque>
-#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -46,24 +45,6 @@
 namespace lynx {
 namespace animax {
 namespace {
-
-int64_t ImagePayloadBytes(const std::unique_ptr<Bitmap>& bitmap) {
-  ANIMAX_CHECK(bitmap);
-  // Bitmap owns its CPU pixels but only borrows texture handles.
-  if (!bitmap->Pixels()) {
-    return sizeof(Bitmap);
-  }
-  // PixelsLength() uses uint32_t. Widen before multiplying so images at or
-  // above 4 GiB do not wrap, and keep the total within ImplBase's int64_t
-  // range.
-  const uint64_t pixel_count =
-      static_cast<uint64_t>(bitmap->Width()) * bitmap->Height();
-  const uint64_t bytes_per_pixel = bitmap->BytesPerPixel();
-  constexpr uint64_t kMaxPixelBytes =
-      std::numeric_limits<int64_t>::max() - sizeof(Bitmap);
-  ANIMAX_CHECK(pixel_count <= kMaxPixelBytes / bytes_per_pixel);
-  return static_cast<int64_t>(sizeof(Bitmap) + pixel_count * bytes_per_pixel);
-}
 
 using AssetKey = std::pair<ResourceType, std::string>;
 
@@ -124,9 +105,7 @@ Napi::Object PreparationReport(Napi::Env env,
 }  // namespace
 
 struct PreloadedResource::Storage {
-  explicit Storage(int64_t bytes) : memory_usage(bytes) {
-    ANIMAX_CHECK(bytes >= 0);
-  }
+  explicit Storage(int64_t bytes) : memory_usage(bytes) { DCHECK(bytes >= 0); }
   virtual ~Storage() = default;
   virtual void Release() = 0;
 
@@ -191,8 +170,8 @@ struct Composition::Data : PreloadedResource::Storage {
 };
 
 struct PreloadedImage::Data : PreloadedResource::Storage {
-  explicit Data(std::unique_ptr<Bitmap> value)
-      : Storage(ImagePayloadBytes(value)), bitmap(std::move(value)) {}
+  Data(std::unique_ptr<Bitmap> value, int64_t bytes)
+      : Storage(bytes), bitmap(std::move(value)) {}
   void Release() override { bitmap.reset(); }
   std::unique_ptr<Bitmap> bitmap;
 };
@@ -434,7 +413,6 @@ class CompositionOperation
       return "ResourceNotFound";
     }
     for (auto* document : documents) document->SetText(*string_value_);
-    composition.Recount();
     return nullptr;
   }
 
@@ -451,10 +429,6 @@ class CompositionOperation
       message = "The composition host is unavailable";
       return "EnvironmentUnavailable";
     }
-    if (resource_->host.lock() != owner) {
-      message = "Resource and composition belong to different hosts";
-      return "HostMismatch";
-    }
     if (composition.state != PreloadedResourceState::kAvailable) {
       message = "Composition is no longer editable";
       return UnavailableCode(composition.state);
@@ -470,7 +444,6 @@ class CompositionOperation
       if (!model || model->GetImages().find(id_) == model->GetImages().end() ||
           !model->GetImages().at(id_))
         return MissingSlot(composition, message);
-      if (!image->bitmap) return InvalidData(message);
       composition.image_bytes[id_] = resource_->memory_usage;
       model->GetImages().at(id_)->SetBitmap(std::move(image->bitmap));
     } else if (type_ == ResourceType::kFont) {
@@ -478,7 +451,6 @@ class CompositionOperation
       if (!model || model->GetFonts().find(id_) == model->GetFonts().end() ||
           !model->GetFonts().at(id_))
         return MissingSlot(composition, message);
-      if (!font->data) return InvalidData(message);
       auto metadata = model->GetFonts().at(id_)->Model();
       metadata.path = font->uri;
       metadata.path_origin = FontPathOrigin::kFontUrl;
@@ -498,8 +470,6 @@ class CompositionOperation
           (!model || model->GetAudios().find(id_) == model->GetAudios().end() ||
            !model->GetAudios().at(id_)))
         return MissingSlot(composition, message);
-      if (!audio->asset || !audio->asset->IsValid())
-        return InvalidData(message);
       // Keep the prepared resource's actual source; only its slot ID changes.
       auto metadata = audio->asset->Model();
       metadata.id = id_;
@@ -516,7 +486,6 @@ class CompositionOperation
           (!model || model->GetVideos().find(id_) == model->GetVideos().end() ||
            !model->GetVideos().at(id_)))
         return MissingSlot(composition, message);
-      if (!video->asset) return InvalidData(message);
       const char* code = InstallVideo(composition, id_, video->asset, message);
       if (code) return code;
     }
@@ -552,13 +521,14 @@ class CompositionOperation
       metadata.rgb_frame = declared.rgb;
       metadata.a_frame = declared.alpha;
     }
-    auto error = asset->ResolvePreparedModel(&metadata);
-    if (error) {
-      message = std::move(error.message);
-      return "InvalidVideoRegion";
-    }
     std::shared_ptr<CompositionModel> replacement;
     if (alpha_video) {
+      // The AlphaPlayer model is built from the resolved regions.
+      auto error = asset->ResolvePreparedModel(&metadata);
+      if (error) {
+        message = std::move(error.message);
+        return "InvalidVideoRegion";
+      }
       auto audio = composition.pending_audio;
       if (model) {
         auto it = model->GetAudios().find("1");
@@ -574,7 +544,7 @@ class CompositionOperation
     }
     // All fallible preparation above used local candidates. Adapt only at
     // the commit point; no read, decode or timeline change for full JSON.
-    error = asset->SetPreparedModel(std::move(metadata));
+    auto error = asset->SetPreparedModel(std::move(metadata));
     if (error) {
       message = std::move(error.message);
       return "InvalidVideoRegion";
@@ -603,11 +573,6 @@ class CompositionOperation
           model->GetVideos().count(id_) || model->GetFonts().count(id_)));
     message = "No matching resource slot: " + id_;
     return other_type ? "ResourceTypeMismatch" : "ResourceNotFound";
-  }
-
-  static const char* InvalidData(std::string& message) {
-    message = "Prepared resource data is unavailable";
-    return "PreparationFailed";
   }
 
   // Each Composition retains its own source. Building a request never mutates
@@ -1069,11 +1034,6 @@ class CompositionOperation
 PreloadedResource::PreloadedResource(std::shared_ptr<Storage> storage)
     : storage_(std::move(storage)) {}
 
-PreloadedResourceState PreloadedResource::GetState() const {
-  std::lock_guard<std::mutex> lock(storage_->mutex);
-  return storage_->state;
-}
-
 int64_t PreloadedResource::GetMemoryUsage() const {
   std::lock_guard<std::mutex> lock(storage_->mutex);
   return storage_->memory_usage;
@@ -1118,7 +1078,7 @@ Composition::Composition(std::shared_ptr<CompositionModel> model,
 Composition::Composition(std::shared_ptr<const AlphaPlayerConfig> config,
                          CompositionLoadInfo load_info)
     : PreloadedResource(std::make_shared<Data>()) {
-  ANIMAX_CHECK(config && config.use_count() == 1);
+  DCHECK(config);
   auto data = std::static_pointer_cast<Data>(storage_);
   data->config = std::move(config);
   data->load_info = std::move(load_info);
@@ -1126,25 +1086,20 @@ Composition::Composition(std::shared_ptr<const AlphaPlayerConfig> config,
 
 Composition::~Composition() = default;
 
-CompositionModel* Composition::GetModel() const {
-  return std::static_pointer_cast<Data>(storage_)->model.get();
-}
-
-const AlphaPlayerConfig* Composition::GetAlphaPlayerConfig() const {
-  return std::static_pointer_cast<Data>(storage_)->config.get();
-}
-
-const CompositionLoadInfo& Composition::GetLoadInfo() const {
-  return std::static_pointer_cast<Data>(storage_)->load_info;
-}
-
 void Composition::Dispose() {
-  PreloadedResource::Dispose();
   auto data = std::static_pointer_cast<Data>(storage_);
+  // Destroyed after unlocking: a model can own many decoded payloads.
+  std::shared_ptr<CompositionModel> model;
   std::shared_ptr<CompositionOperation> head;
   std::vector<std::shared_ptr<CompositionOperation>> bindings;
   {
     std::lock_guard<std::mutex> lock(data->mutex);
+    if (data->state != PreloadedResourceState::kDisposed) {
+      model = std::move(data->model);
+      data->Release();
+      data->state = PreloadedResourceState::kDisposed;
+      data->memory_usage = 0;
+    }
     // Dispose may have waited for an in-progress transfer to release its lock.
     // It does not wait for queued Resource tasks to run. Already committed
     // updates keep their success; uncommitted ones fail. Only the queue head
@@ -1157,6 +1112,8 @@ void Composition::Dispose() {
       }
     }
   }
+  model.reset();
+  SyncExternalMemory();
   // A binding's result follows its Player request, not this queue, so a
   // pending binding fails now and stops waiting in the Player.
   for (const auto& binding : bindings) binding->FailDisposedBinding();
@@ -1270,39 +1227,29 @@ void Composition::UpdateFont(
                 std::move(callback));
 }
 
-PreloadedImage::PreloadedImage(std::unique_ptr<Bitmap> bitmap)
-    : PreloadedResource(std::make_shared<Data>(std::move(bitmap))) {}
+PreloadedImage::PreloadedImage(std::unique_ptr<Bitmap> bitmap,
+                               int64_t payload_bytes)
+    : PreloadedResource(
+          std::make_shared<Data>(std::move(bitmap), payload_bytes)) {}
 PreloadedImage::~PreloadedImage() = default;
-const Bitmap* PreloadedImage::GetBitmap() const {
-  return std::static_pointer_cast<Data>(storage_)->bitmap.get();
-}
 
 PreloadedAudio::PreloadedAudio(std::shared_ptr<AudioAsset> asset,
                                int64_t payload_bytes)
     : PreloadedResource(
           std::make_shared<Data>(std::move(asset), payload_bytes)) {}
 PreloadedAudio::~PreloadedAudio() = default;
-AudioAsset* PreloadedAudio::GetAsset() const {
-  return std::static_pointer_cast<Data>(storage_)->asset.get();
-}
 
 PreloadedFont::PreloadedFont(std::unique_ptr<RawData> data, std::string uri,
                              int64_t payload_bytes)
     : PreloadedResource(std::make_shared<Data>(std::move(data), std::move(uri),
                                                payload_bytes)) {}
 PreloadedFont::~PreloadedFont() = default;
-const RawData* PreloadedFont::GetData() const {
-  return std::static_pointer_cast<Data>(storage_)->data.get();
-}
 
 PreloadedAlphaVideo::PreloadedAlphaVideo(std::shared_ptr<VideoAsset> asset,
                                          int64_t payload_bytes)
     : PreloadedResource(
           std::make_shared<Data>(std::move(asset), payload_bytes)) {}
 PreloadedAlphaVideo::~PreloadedAlphaVideo() = default;
-VideoAsset* PreloadedAlphaVideo::GetAsset() const {
-  return std::static_pointer_cast<Data>(storage_)->asset.get();
-}
 
 void InstallPreloadBindings(Napi::Env env, Napi::Object& module) {
   NapiComposition::Install(env, module);

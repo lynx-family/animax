@@ -21,8 +21,11 @@
 #include "src/model/composition_model.h"
 #include "src/model/keyframe/keyframe_model.h"
 #include "src/player/animax_playback_event_handler.h"
+#include "src/player/animax_player_context.h"
 
 using namespace lynx::animax;
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::StrictMock;
 
 class MockVSyncMonitor : public VSyncMonitor {
@@ -42,6 +45,48 @@ class MockAnimaXPlaybackEventHandler : public AnimaXPlaybackEventHandler {
   MOCK_METHOD(void, OnWarning, (EventWarning, const std::string&));
   MOCK_METHOD(void, OnError, (EventError, const std::string&));
 };
+
+namespace {
+
+CompositionModelMeta InstallationMeta(uint64_t id) {
+  return CompositionModelMeta{
+      .start_frame = 0.0f,
+      .end_frame = 50.0f,
+      .frame_rate = 30.0f,
+      .installation_id = id,
+  };
+}
+
+// Records the messages of text-font warnings and, when given, the installation
+// ID of each ("none" if it has none). The listener runs on the controller's
+// thread.
+EventListener RecordFontWarnings(
+    std::vector<std::string>* messages,
+    std::vector<std::string>* installation_ids = nullptr) {
+  return [messages, installation_ids](std::weak_ptr<AnimaXPlayer>, Event event,
+                                      const EventParamMap& params) {
+    auto code = params.find(EventKeys::kCode);
+    if (event != Event::kWarning || code == params.end() ||
+        code->second.int_val !=
+            static_cast<int32_t>(EventWarning::kTextLayerFontInvalid)) {
+      return;
+    }
+    auto message = params.find(EventKeys::kMessage);
+    ASSERT_NE(params.end(), message);
+    ASSERT_NE(nullptr, message->second.string_val);
+    messages->push_back(*message->second.string_val);
+    if (installation_ids) {
+      auto installation = params.find(EventKeys::kInstallationId);
+      std::string id = "none";
+      if (installation != params.end() && installation->second.string_val) {
+        id = *installation->second.string_val;
+      }
+      installation_ids->push_back(id);
+    }
+  };
+}
+
+}  // namespace
 
 class AnimaXMainControllerTest : public ::testing::Test {
  protected:
@@ -64,6 +109,36 @@ class AnimaXMainControllerTest : public ::testing::Test {
   void TearDown() override {
     controller_actor_.reset();
     player_.reset();
+  }
+
+  bool UseCompositionHost() {
+    if (!player_->SetCompositionMode(true)) {
+      return false;
+    }
+    player_->SetCompositionHost({}, [](std::function<void()> commit) {
+      commit();
+      return true;
+    });
+    return true;
+  }
+
+  // Installs through the Player's renderer. Without a Surface, the renderer
+  // does not report the installation's metadata to any controller.
+  bool InstallComposition(uint64_t id) {
+    auto completed = std::make_shared<std::promise<bool>>();
+    auto result = completed->get_future();
+    auto request = player_->BeginCompositionBinding(
+        id, [completed](bool success, std::string, std::string) {
+          completed->set_value(success);
+        });
+    auto model = std::make_shared<CompositionModel>(1.0f);
+    model->Init(std::make_unique<RectF>(0, 0, 100, 100), 0, 50, 30, false);
+    player_->SubmitComposition(std::move(request), [model = std::move(model)] {
+      return CompositionBindingCommitResult{model, {}, {}};
+    });
+    return result.wait_for(std::chrono::seconds(5)) ==
+               std::future_status::ready &&
+           result.get();
   }
 
   std::shared_ptr<lynx::shell::LynxActor<AnimaXMainController>>
@@ -173,30 +248,10 @@ TEST_F(AnimaXMainControllerTest, RejectsMismatchedTapAndKeepsLegacyTap) {
 }
 
 TEST_F(AnimaXMainControllerTest, CurrentInstallationEventsFollowReplacement) {
-  ASSERT_TRUE(player_->SetCompositionMode(true));
-  player_->SetCompositionHost({}, [](std::function<void()> commit) {
-    commit();
-    return true;
-  });
+  ASSERT_TRUE(UseCompositionHost());
   mock_playback_handler_.reset();
-  const auto install = [this](uint64_t id) {
-    auto completed = std::make_shared<std::promise<bool>>();
-    auto result = completed->get_future();
-    auto request = player_->BeginCompositionBinding(
-        id, [completed](bool success, std::string, std::string) {
-          completed->set_value(success);
-        });
-    auto model = std::make_shared<CompositionModel>(1.0f);
-    model->Init(std::make_unique<RectF>(0, 0, 100, 100), 0, 50, 30, false);
-    player_->SubmitComposition(std::move(request), [model = std::move(model)] {
-      return CompositionBindingCommitResult{model, {}, {}};
-    });
-    return result.wait_for(std::chrono::seconds(5)) ==
-               std::future_status::ready &&
-           result.get();
-  };
 
-  ASSERT_TRUE(install(42));
+  ASSERT_TRUE(InstallComposition(42));
   std::vector<std::string> tap_ids;
   std::vector<std::string> update_ids;
   controller_actor_->ActSync([&](auto& controller) {
@@ -227,7 +282,7 @@ TEST_F(AnimaXMainControllerTest, CurrentInstallationEventsFollowReplacement) {
     controller->NotifyTapEvent({"coupon"}, 42);
   });
 
-  ASSERT_TRUE(install(43));
+  ASSERT_TRUE(InstallComposition(43));
   controller_actor_->ActSync([&](auto& controller) {
     // The renderer has installed the replacement before controller metadata
     // arrives. A tap queued for the old installation must already be rejected.
@@ -245,6 +300,133 @@ TEST_F(AnimaXMainControllerTest, CurrentInstallationEventsFollowReplacement) {
   });
   EXPECT_THAT(tap_ids, ::testing::ElementsAre("42", "43"));
   EXPECT_THAT(update_ids, ::testing::ElementsAre("42", "43"));
+}
+
+TEST_F(AnimaXMainControllerTest,
+       IsCurrentInstallationLooksUpOnlyInstallations) {
+  // Without a Player, only src/json content (installation ID 0) is current.
+  AnimaXMainController detached({}, std::make_shared<MockVSyncMonitor>(), {});
+  EXPECT_TRUE(detached.IsCurrentInstallation(0));
+  EXPECT_FALSE(detached.IsCurrentInstallation(42));
+
+  ASSERT_TRUE(UseCompositionHost());
+  mock_playback_handler_.reset();
+  ASSERT_TRUE(InstallComposition(42));
+  controller_actor_->ActSync([](auto& controller) {
+    // The Player has installed 42, but its metadata has not arrived.
+    EXPECT_TRUE(controller->IsCurrentInstallation(0));
+    EXPECT_FALSE(controller->IsCurrentInstallation(42));
+    controller->SetAutoplay(false);
+    controller->UpdateProperties(InstallationMeta(42));
+    EXPECT_TRUE(controller->IsCurrentInstallation(42));
+    EXPECT_FALSE(controller->IsCurrentInstallation(0));
+  });
+
+  ASSERT_TRUE(InstallComposition(43));
+  controller_actor_->ActSync([](auto& controller) {
+    // The metadata still names 42, which the Player has replaced.
+    EXPECT_FALSE(controller->IsCurrentInstallation(42));
+    EXPECT_FALSE(controller->IsCurrentInstallation(43));
+    EXPECT_FALSE(controller->IsCurrentInstallation(0));
+  });
+}
+
+TEST_F(AnimaXMainControllerTest, InstallationWarningsFollowPlayerInstallation) {
+  ASSERT_TRUE(UseCompositionHost());
+  mock_playback_handler_.reset();
+  ASSERT_TRUE(InstallComposition(42));
+  std::vector<std::string> warnings;
+  std::vector<std::string> installation_ids;
+  const auto warn = [](auto& controller, const char* message, uint64_t id) {
+    controller->NotifyInstallationWarning(EventWarning::kTextLayerFontInvalid,
+                                          message, id);
+  };
+
+  controller_actor_->ActSync([&](auto& controller) {
+    controller->SetAutoplay(false);
+    controller->AddEventListener(
+        RecordFontWarnings(&warnings, &installation_ids));
+    // The renderer initializes the layers of 42 before posting its metadata.
+    warn(controller, "early-42", 42);
+    controller->UpdateProperties(InstallationMeta(42));
+  });
+  ASSERT_TRUE(InstallComposition(43));
+  controller_actor_->ActSync([&](auto& controller) {
+    // 43 has replaced 42 in the Player; the metadata still names 42.
+    warn(controller, "stale-42", 42);
+    warn(controller, "early-43", 43);
+    controller->UpdateProperties(InstallationMeta(43));
+    warn(controller, "late-42", 42);
+    warn(controller, "current-43", 43);
+    // Installation ID 0 belongs to src/json content only.
+    warn(controller, "src", 0);
+    controller->ClearEventListeners();
+  });
+
+  EXPECT_THAT(warnings,
+              ElementsAre(HasSubstr("early-42"), HasSubstr("early-43"),
+                          HasSubstr("current-43")));
+  // Like errors, each warning names its installation.
+  EXPECT_THAT(installation_ids, ElementsAre("42", "43", "43"));
+}
+
+TEST_F(AnimaXMainControllerTest, SrcLayerWarningsKeepCurrentContentCheck) {
+  mock_playback_handler_.reset();
+  std::vector<std::string> warnings;
+  std::vector<std::string> installation_ids;
+  controller_actor_->ActSync([&](auto& controller) {
+    controller->SetAutoplay(false);
+    controller->AddEventListener(
+        RecordFontWarnings(&warnings, &installation_ids));
+    controller->NotifyInstallationWarning(EventWarning::kTextLayerFontInvalid,
+                                          "src-early", 0);
+    controller->UpdateProperties(InstallationMeta(0));
+    controller->NotifyInstallationWarning(EventWarning::kTextLayerFontInvalid,
+                                          "src-current", 0);
+    controller->ClearEventListeners();
+  });
+
+  EXPECT_THAT(warnings,
+              ElementsAre(HasSubstr("src-early"), HasSubstr("src-current")));
+  // src/json warnings keep their parameters.
+  EXPECT_THAT(installation_ids, ElementsAre("none", "none"));
+}
+
+TEST_F(AnimaXMainControllerTest, LayerHandlerWarnsBeforeInstallationMetadata) {
+  ASSERT_TRUE(UseCompositionHost());
+  mock_playback_handler_.reset();
+  ASSERT_TRUE(InstallComposition(42));
+  std::vector<std::string> warnings;
+  controller_actor_->ActSync([&](auto& controller) {
+    controller->SetAutoplay(false);
+    controller->AddEventListener(RecordFontWarnings(&warnings));
+  });
+  // Like the renderer, bind a handler to the layers of installation 42.
+  auto context = std::make_shared<AnimaXPlayerContext>();
+  context->weak_main_controller = controller_actor_;
+  auto handler = std::make_shared<AnimaXPlaybackEventHandler>();
+  handler->Init(context);
+  handler->SetInstallationId(42);
+  const auto flush = [this] { controller_actor_->ActSync([](auto&) {}); };
+
+  // Layer initialization warns before the metadata of 42 arrives.
+  handler->OnLayerWarning(EventWarning::kTextLayerFontInvalid, "layer-early");
+  // Value-animator warnings still wait for the controller's metadata.
+  handler->OnWarning(EventWarning::kTextLayerFontInvalid, "animator-early");
+  flush();
+  controller_actor_->ActSync([](auto& controller) {
+    controller->UpdateProperties(InstallationMeta(42));
+  });
+  handler->OnWarning(EventWarning::kTextLayerFontInvalid, "animator-current");
+  flush();
+
+  ASSERT_TRUE(InstallComposition(43));
+  handler->OnLayerWarning(EventWarning::kTextLayerFontInvalid, "layer-stale");
+  controller_actor_->ActSync(
+      [](auto& controller) { controller->ClearEventListeners(); });
+
+  EXPECT_THAT(warnings, ElementsAre(HasSubstr("layer-early"),
+                                    HasSubstr("animator-current")));
 }
 
 TEST_F(AnimaXMainControllerTest,

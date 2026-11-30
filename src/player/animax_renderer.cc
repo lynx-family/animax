@@ -211,9 +211,6 @@ void AnimaXRenderer::SubmitComposition(
     } else if (!state->composition_mode) {
       result.code = "SourceConflict";
       result.message = "The component uses src/json loading";
-    } else if (state->latest_request_id != request->id_) {
-      result.code = "Superseded";
-      result.message = "A newer binding request arrived";
     } else {
       // The caller locks Composition data last, validates it and transfers
       // ownership. No initialization or release occurs in this critical
@@ -273,10 +270,13 @@ bool AnimaXRenderer::IsCurrentInstallation(uint64_t installation_id) const {
   if (is_destroyed_ || installation_id != installation_id_) {
     return false;
   }
+  // src/json content has no installation; skip the per-frame lookups.
+  if (installation_id == 0) {
+    return true;
+  }
   auto context = weak_context_.lock();
   auto player = context ? context->weak_player.lock() : nullptr;
-  return installation_id == 0 ||
-         (player && player->IsCurrentInstallation(installation_id));
+  return player && player->IsCurrentInstallation(installation_id);
 }
 
 void AnimaXRenderer::StartAnimationIfNeeded() {

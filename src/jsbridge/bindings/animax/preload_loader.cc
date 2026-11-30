@@ -237,7 +237,6 @@ Napi::Value LoadComposition(const Napi::CallbackInfo& info) {
       !ReadCompositionOptions(options, load_info)) {
     return info.Env().Undefined();
   }
-  load_info.uri = uri;
   auto host = PreloadHost::FromEnv(info.Env());
   auto callback = MakeCallback(info, 2, host);
   if (!callback) return info.Env().Undefined();
@@ -286,7 +285,6 @@ Napi::Value LoadComposition(const Napi::CallbackInfo& info) {
             }
             load_info.source.main_uri = std::move(result.main_uri);
             load_info.source.base_uri = std::move(result.base_uri);
-            load_info.model_type = result.model_type;
             // AlphaPlayer packages retain only validated configuration here.
             // Accounting starts when prepared payloads are added.
             callback->Complete(
@@ -402,7 +400,7 @@ Napi::Value LoadResource(const Napi::CallbackInfo& info) {
                                    -> Napi::Value {
                   if (type == ResourceType::kImage) {
                     auto resource = std::make_unique<PreloadedImage>(
-                        std::move(response.bitmap));
+                        std::move(response.bitmap), response.payload_bytes);
                     resource->SetHost(host);
                     return NapiImage::Wrap(std::move(resource), env);
                   }

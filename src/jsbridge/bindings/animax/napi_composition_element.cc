@@ -291,10 +291,7 @@ Value NapiCompositionElement::UpdateCompositionMethod(const CallbackInfo& info) 
     return info.Env().Undefined();
   }
 
-  auto arg1_requestId = NativeValueTraits<IDLDouble>::NativeValue(info, 1);
-  if (info.Env().IsExceptionPending()) {
-    return info.Env().Undefined();
-  }
+  auto arg1_requestId = info[1];
 
   auto arg2_callback = NativeValueTraits<IDLFunction<NapiOnAssetsPreparedCallback>>::NativeValue(info, 2);
   if (info.Env().IsExceptionPending()) {

@@ -35,9 +35,7 @@ class RawData;
 
 // Request snapshots needed to resolve default assets after independent loading.
 struct CompositionLoadInfo {
-  std::string uri;
   MainResourceUriInfo source;
-  CompositionModelType model_type = CompositionModelType::kInvalid;
   float scale = 0;
   bool enable_audio = false;
 };
@@ -53,7 +51,6 @@ class PreloadedResource : public binding::ImplBase {
   PreloadedResource(const PreloadedResource&) = delete;
   PreloadedResource& operator=(const PreloadedResource&) = delete;
 
-  PreloadedResourceState GetState() const;
   int64_t GetMemoryUsage() const;
   std::shared_ptr<PreloadHost> GetHost() const;
   void SetHost(const std::shared_ptr<PreloadHost>& host);
@@ -82,12 +79,6 @@ class Composition : public PreloadedResource {
   explicit Composition(std::shared_ptr<const AlphaPlayerConfig> config,
                        CompositionLoadInfo load_info = {});
   ~Composition() override;
-  // Borrowed inspection is valid only while no native operation is running.
-  // A valid configuration-only Composition has no model yet. Only a completed
-  // model can later be installed in a Renderer.
-  CompositionModel* GetModel() const;
-  const AlphaPlayerConfig* GetAlphaPlayerConfig() const;
-  const CompositionLoadInfo& GetLoadInfo() const;
 
   void UpdateImage(std::string resource_id, PreloadedImage* image,
                    std::unique_ptr<NapiOnResourceUpdateCallback> callback);
@@ -125,9 +116,8 @@ class Composition : public PreloadedResource {
 
 class PreloadedImage : public PreloadedResource {
  public:
-  explicit PreloadedImage(std::unique_ptr<Bitmap> bitmap);
+  PreloadedImage(std::unique_ptr<Bitmap> bitmap, int64_t payload_bytes);
   ~PreloadedImage() override;
-  const Bitmap* GetBitmap() const;
 
  private:
   struct Data;
@@ -138,7 +128,6 @@ class PreloadedAudio : public PreloadedResource {
  public:
   PreloadedAudio(std::shared_ptr<AudioAsset> asset, int64_t payload_bytes);
   ~PreloadedAudio() override;
-  AudioAsset* GetAsset() const;
 
  private:
   struct Data;
@@ -152,7 +141,6 @@ class PreloadedFont : public PreloadedResource {
   PreloadedFont(std::unique_ptr<RawData> data, std::string uri,
                 int64_t payload_bytes);
   ~PreloadedFont() override;
-  const RawData* GetData() const;
 
  private:
   struct Data;
@@ -165,7 +153,6 @@ class PreloadedAlphaVideo : public PreloadedResource {
  public:
   PreloadedAlphaVideo(std::shared_ptr<VideoAsset> asset, int64_t payload_bytes);
   ~PreloadedAlphaVideo() override;
-  VideoAsset* GetAsset() const;
 
  private:
   struct Data;

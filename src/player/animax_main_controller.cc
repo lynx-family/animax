@@ -71,8 +71,12 @@ bool AnimaXMainController::IsCurrentInstallation(uint64_t id) const {
   if (id != model_meta_.installation_id) {
     return false;
   }
+  // src/json content has no installation; skip the per-frame lookup.
+  if (id == 0) {
+    return true;
+  }
   auto player = weak_player_.lock();
-  return id == 0 || (player && player->IsCurrentInstallation(id));
+  return player && player->IsCurrentInstallation(id);
 }
 
 void AnimaXMainController::NotifyInstallationFrameEvent(Event event,
@@ -89,6 +93,24 @@ void AnimaXMainController::NotifyInstallationError(EventError error,
   // Layer initialization can fail before its metadata reaches this controller.
   if (id == 0 || (player && player->IsCurrentInstallation(id))) {
     event_dispatcher_->NotifyError(error, message, id);
+  }
+}
+
+void AnimaXMainController::NotifyInstallationWarning(EventWarning warning,
+                                                     const std::string& message,
+                                                     uint64_t id) {
+  if (id == 0) {
+    // Keep the existing check for src/json content.
+    if (IsCurrentInstallation(id)) {
+      event_dispatcher_->NotifyWarning(warning, message);
+    }
+    return;
+  }
+  // Like errors, layer initialization can warn before its metadata arrives,
+  // and the warning names its installation.
+  auto player = weak_player_.lock();
+  if (player && player->IsCurrentInstallation(id)) {
+    event_dispatcher_->NotifyWarning(warning, message, id);
   }
 }
 
