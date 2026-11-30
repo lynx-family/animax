@@ -6,18 +6,13 @@
 
 #import <AnimaX/AnimaXMonitorService.h>
 #import <AnimaX/AnimaXServiceCenter.h>
+#import <AnimaX/AnimaXSettingService.h>
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include "base/include/no_destructor.h"
+#import "platform/darwin/ios/animax_framework/util/AnimaXUtils.h"
 #include "src/base/util/expired_cache.h"
 #include "src/base/util/ios/cache_package_guard.h"
-
-// Standalone AnimaX does not link LynxServiceAPI. Use the same optional
-// Trail service as LynxEnv when the host provides it.
-@protocol AnimaXCacheTrail <NSObject>
-+ (id<AnimaXCacheTrail>)getInstanceWithProtocol:(Protocol *)protocol;
-- (NSString *)stringValueForTrailKey:(NSString *)key;
-@end
 
 @interface AnimaXPlayer (LifecycleManager)
 - (void)onAppEnterForeground;
@@ -90,19 +85,15 @@ bool IOSCacheCleanupEnabled() {
   static const bool enabled = []() -> bool {
     NSString *key = @"ANIMAX_ENABLE_CACHE_CLEANUP";
     NSString *daysKey = @"ANIMAX_CACHE_EXPIRATION_DAYS";
-    Class services = NSClassFromString(@"LynxServices");
-    Protocol *protocol = NSProtocolFromString(@"LynxServiceTrailProtocol");
-    if (protocol && [services respondsToSelector:@selector(getInstanceWithProtocol:)]) {
-      id<AnimaXCacheTrail> trail =
-          [(Class<AnimaXCacheTrail>)services getInstanceWithProtocol:protocol];
-      if ([trail respondsToSelector:@selector(stringValueForTrailKey:)]) {
-        NSString *value = [trail stringValueForTrailKey:key];
-        if (![value isKindOfClass:NSString.class] ||
-            !([value isEqualToString:@"1"] || [value.lowercaseString isEqualToString:@"true"]))
-          return false;
-        SetCacheExpirationDays([trail stringValueForTrailKey:daysKey]);
-        return true;
-      }
+    AnimaXServiceCenter *center = [AnimaXServiceCenter sharedInstance];
+    AnimaXServiceScope *lynxScope = [AnimaXServiceScope scopeWithValue:@"LynxAnimaX"];
+    Protocol *protocol = @protocol(AnimaXSettingService);
+    id<AnimaXSettingService> settings = (id<AnimaXSettingService>)(
+        [center getServiceWithScope:lynxScope protocol:protocol] ?: [center getService:protocol]);
+    if (settings) {
+      if (!AnimaXObjToBool([settings settingValueForKey:key])) return false;
+      SetCacheExpirationDays([settings settingValueForKey:daysKey]);
+      return true;
     }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     if (![defaults boolForKey:key]) return false;

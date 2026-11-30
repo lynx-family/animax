@@ -3,15 +3,18 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <AnimaX/AnimaXServiceCenter.h>
+#import <AnimaX/DefaultAnimaXSettingService.h>
+#import <objc/runtime.h>
 #include "src/base/log/log.h"
 
-@interface AnimaXServiceCenter ()
-@property(nonatomic, strong)
-    NSMutableDictionary<AnimaXServiceScope *, NSMutableDictionary<NSString *, id<AnimaXService>> *>
-        *scopedServices;
+@interface DefaultAnimaXSettingService (Private)
++ (instancetype)sharedInstance;
 @end
 
-@implementation AnimaXServiceCenter
+@implementation AnimaXServiceCenter {
+  NSMutableDictionary<AnimaXServiceScope *, NSMutableDictionary<NSString *, id<AnimaXService>> *>
+      *_scopedServices;
+}
 
 + (instancetype)sharedInstance {
   static AnimaXServiceCenter *sInstance = nil;
@@ -60,6 +63,13 @@
                         protocol:(Protocol *)proto
                         withImpl:(id<AnimaXService>)impl {
   if (!proto || !impl || !scope) {
+    return;
+  }
+
+  if (protocol_isEqual(proto, @protocol(AnimaXSettingService)) &&
+      [scope isEqual:[AnimaXServiceScope defaultScope]] &&
+      impl != [DefaultAnimaXSettingService sharedInstance]) {
+    ANIMAX_LOGE("Use DefaultAnimaXSettingService providers for default scope.");
     return;
   }
 

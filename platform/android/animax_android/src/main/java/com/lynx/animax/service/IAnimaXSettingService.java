@@ -9,6 +9,15 @@ import com.lynx.animax.setting.AnimaXSettingValue;
 /**
  * Service interface for managing AnimaX settings and configurations.
  * Provides methods to access various device and feature settings.
+ *
+ * <p><b>Global registration in {@link ServiceScope#DEFAULT} is deprecated.</b>
+ * {@link AnimaXServiceCenter} still accepts it for compatibility but will reject it
+ * in a future release. For process-wide settings, use
+ * {@link AnimaXCommonSettingService#setHostSettingProvider} or
+ * {@link AnimaXCommonSettingService#setABExperimentProviderIfUnset}.
+ *
+ * <p>Instance registration via {@link com.lynx.animax.ability.BaseAbility#registerService}
+ * remains supported.
  */
 public interface IAnimaXSettingService extends IAnimaXService {
   /**

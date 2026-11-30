@@ -272,6 +272,11 @@ public class BaseAbility {
     return ServiceScope.DEFAULT;
   }
 
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean isInScope(@NonNull ServiceScope scope) {
+    return scope.equals(getScope());
+  }
+
   public VideoPlayerConfig getVideoPlayerConfig() {
     return mVideoPlayerConfig;
   }
