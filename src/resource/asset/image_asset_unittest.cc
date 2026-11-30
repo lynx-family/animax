@@ -50,9 +50,14 @@ TEST(ImageAssetTest, ConstructedFromAssetModel) {
   auto bitmap = Bitmap::MakeRGBA(
       0, 0, nullptr, [](auto) {}, nullptr);
   image_asset.SetBitmap(std::move(bitmap));
+  image_asset.SetReloadUri(UriInfo{.scheme = UriInfo::Scheme::kHttp,
+                                   .content_type = UriInfo::ContentType::kImage,
+                                   .uri = "https://example.com/img_0.png"});
   EXPECT_TRUE(image_asset.IsLoaded());
   auto* image = image_asset.GetImage(nullptr);
   EXPECT_NE(nullptr, image);
+  EXPECT_TRUE(image_asset.Model().file_name.empty());
+  EXPECT_FALSE(image_asset.ReloadUri().Valid());
 }
 
 TEST(ImageAssetTest, PolyfillHandling) {
@@ -70,4 +75,22 @@ TEST(ImageAssetTest, ResetModel) {
   image_asset.ResetModel(kImageAssetModelPolyfill);
   EXPECT_FALSE(image_asset.IsLoaded());
   EXPECT_TRUE(image_asset.IsPolyfill());
+}
+
+TEST(ImageAssetTest, ReplacingBitmapClearsPreviousRecoverySource) {
+  ImageAsset asset{kImageAssetModel};
+  auto make_bitmap = [] {
+    static constexpr uint32_t pixel = 0;
+    return Bitmap::MakeRGBA(1, 1, &pixel, nullptr, nullptr);
+  };
+  asset.SetBitmap(make_bitmap());
+  asset.SetReloadUri(UriInfo{.scheme = UriInfo::Scheme::kHttp,
+                             .content_type = UriInfo::ContentType::kImage,
+                             .uri = "https://example.com/original.png"});
+  ASSERT_TRUE(asset.ReloadUri().Valid());
+
+  asset.SetBitmap(make_bitmap());
+
+  EXPECT_TRUE(asset.HasBitmap());
+  EXPECT_FALSE(asset.ReloadUri().Valid());
 }

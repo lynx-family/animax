@@ -116,6 +116,121 @@ TEST(CompositionAssetLoaderTest, CompositionModelAssetCheck) {
   EXPECT_EQ(0, model2->GetVideos().size());
 }
 
+TEST(CompositionAssetLoaderTest, ReloadsFreshImagesWithResolvedOriginalURI) {
+  auto asset = std::make_shared<ImageAsset>(ImageAssetModel{
+      .id = "image", .file_name = "https://example.com/original/image.png"});
+  auto staging = std::make_shared<CompositionModel>(1.f);
+  staging->GetImages()["image"] = asset;
+  auto resource_loader = std::make_shared<StrictMock<MockResourceLoader>>();
+  EXPECT_CALL(*resource_loader, Load(_, _))
+      .WillOnce([](ResourceRequest request, auto callback) {
+        EXPECT_EQ(request.type, ResourceRequestType::kLoadBitmap);
+        EXPECT_EQ(request.uri_info.uri,
+                  "https://example.com/original/image.png");
+        callback(
+            ResourceResponse{
+                .payload = MakeBitmapResourcePayload(Bitmap::MakeRGBA(
+                    1, 1, kBitmap.data(), [](auto) {}, nullptr))},
+            {});
+      });
+  auto loader =
+      CompositionAssetLoader::Make<CompositionAssetLoader>(resource_loader);
+  bool called = false;
+  loader->Load(
+      CompositionAssetRequest{
+          .main_uri_info = {.base_uri = "https://example.com/new/",
+                            .polyfill = {{"image", "https://new/image.png"}}},
+          .model = staging},
+      [&called](CompositionAssetResponse response, LoaderError error) {
+        called = true;
+        EXPECT_FALSE(!!error);
+        EXPECT_NE(response.model, nullptr);
+        EXPECT_TRUE(response.model->GetFonts().empty());
+        EXPECT_TRUE(response.model->GetVideos().empty());
+        EXPECT_TRUE(response.model->GetAudios().empty());
+        ASSERT_EQ(response.asset_responses.size(), 1u);
+        EXPECT_FALSE(!!response.asset_responses[0].error);
+      });
+  EXPECT_TRUE(called);
+  EXPECT_TRUE(asset->IsLoaded());
+  EXPECT_EQ(asset->ReloadUri().uri, "https://example.com/original/image.png");
+}
+
+TEST(CompositionAssetLoaderTest, IndividualFailureDoesNotRecordReloadSource) {
+  auto asset = std::make_shared<ImageAsset>(
+      ImageAssetModel{.id = "image", .file_name = "image.png"});
+  auto staging = std::make_shared<CompositionModel>(1.f);
+  staging->GetImages()["image"] = asset;
+  auto resource_loader = std::make_shared<StrictMock<MockResourceLoader>>();
+  EXPECT_CALL(*resource_loader, Load(_, _))
+      .WillOnce([](ResourceRequest, auto callback) {
+        callback({}, LoaderError{kUserDefined, "image failed"});
+      });
+  auto loader =
+      CompositionAssetLoader::Make<CompositionAssetLoader>(resource_loader);
+  bool called = false;
+  loader->Load(
+      CompositionAssetRequest{
+          .main_uri_info = {.base_uri = "https://example.com/images/"},
+          .model = staging},
+      [&called](CompositionAssetResponse response, LoaderError error) {
+        called = true;
+        EXPECT_FALSE(!!error);
+        ASSERT_EQ(response.asset_responses.size(), 1u);
+        EXPECT_TRUE(!!response.asset_responses.front().error);
+      });
+  EXPECT_TRUE(called);
+  EXPECT_FALSE(asset->IsLoaded());
+  EXPECT_FALSE(asset->ReloadUri().Valid());
+}
+
+TEST(CompositionAssetLoaderTest, OrdinaryRetryUsesUpdatedFolderSettings) {
+  auto asset = std::make_shared<ImageAsset>(
+      ImageAssetModel{.id = "image", .file_name = "image.png"});
+  auto model = std::make_shared<CompositionModel>(1.f);
+  model->GetImages()["image"] = asset;
+  auto resource_loader = std::make_shared<StrictMock<MockResourceLoader>>();
+  {
+    InSequence sequence;
+    EXPECT_CALL(*resource_loader, Load(_, _))
+        .WillOnce([](ResourceRequest request, auto callback) {
+          EXPECT_EQ(request.uri_info.uri, "https://example.com/old/image.png");
+          callback({}, LoaderError{kUserDefined, "first request failed"});
+        });
+    EXPECT_CALL(*resource_loader, Load(_, _))
+        .WillOnce([](ResourceRequest request, auto callback) {
+          EXPECT_EQ(request.uri_info.uri, "https://example.com/new/image.png");
+          callback(
+              ResourceResponse{
+                  .payload = MakeBitmapResourcePayload(Bitmap::MakeRGBA(
+                      1, 1, kBitmap.data(), [](auto) {}, nullptr))},
+              {});
+        });
+  }
+  auto loader =
+      CompositionAssetLoader::Make<CompositionAssetLoader>(resource_loader);
+  int calls = 0;
+  auto make_callback = [&calls] {
+    return [&calls](CompositionAssetResponse, LoaderError error) {
+      EXPECT_FALSE(!!error);
+      ++calls;
+    };
+  };
+  loader->Load(
+      CompositionAssetRequest{
+          .main_uri_info = {.base_uri = "https://example.com/old/"},
+          .model = model},
+      make_callback());
+  EXPECT_FALSE(asset->IsLoaded());
+  loader->Load(
+      CompositionAssetRequest{
+          .main_uri_info = {.base_uri = "https://example.com/new/"},
+          .model = model},
+      make_callback());
+  EXPECT_EQ(calls, 2);
+  EXPECT_TRUE(asset->IsLoaded());
+}
+
 TEST(CompositionAssetLoaderTest, AnimatableIntegerValueMakeDefault) {
   auto composition = GetNoAssetCompositionModel();
   EXPECT_NE(nullptr, composition);
