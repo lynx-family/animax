@@ -1,0 +1,80 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#import <AnimaX/AnimaXServiceCenter.h>
+#import <AnimaX/DefaultAnimaXSettingService.h>
+
+@interface DefaultAnimaXSettingService ()
+
+@property(nonatomic, copy, nullable) AnimaXSettingProvider abExperimentProvider;
+@property(nonatomic, copy, nullable) AnimaXSettingProvider hostSettingProvider;
+@property(nonatomic, copy) NSDictionary<NSString *, NSObject *> *mockValues;
+
+@end
+
+@implementation DefaultAnimaXSettingService
+
++ (void)load {
+  [[AnimaXServiceCenter sharedInstance] registerService:@protocol(AnimaXSettingService)
+                                               withImpl:[self sharedInstance]];
+}
+
++ (instancetype)sharedInstance {
+  static DefaultAnimaXSettingService *service;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    service = [DefaultAnimaXSettingService new];
+  });
+  return service;
+}
+
++ (void)setupABIfAvailable {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    Class<AnimaXDefaultABExperimentProvider> providerClass =
+        NSClassFromString(@"AnimaXChinaABExperiment");
+    if ([providerClass respondsToSelector:@selector(defaultABExperimentProvider)]) {
+      [self setABExperimentProviderIfUnset:[providerClass defaultABExperimentProvider]];
+    }
+  });
+}
+
++ (BOOL)setABExperimentProviderIfUnset:(AnimaXSettingProvider)provider {
+  if (!provider) {
+    return NO;
+  }
+  DefaultAnimaXSettingService *service = [self sharedInstance];
+  @synchronized(service) {
+    if (service.abExperimentProvider) {
+      return NO;
+    }
+    service.abExperimentProvider = provider;
+    return YES;
+  }
+}
+
++ (void)setHostSettingProvider:(AnimaXSettingProvider)provider {
+  [self sharedInstance].hostSettingProvider = provider;
+}
+
++ (void)setMockValues:(NSDictionary<NSString *, NSObject *> *)values {
+  [self sharedInstance].mockValues = values;
+}
+
+- (id)settingValueForKey:(NSString *)key {
+  id mock = self.mockValues[key];
+  if (mock) {
+    return mock;
+  }
+  [DefaultAnimaXSettingService setupABIfAvailable];
+  AnimaXSettingProvider abProvider = self.abExperimentProvider;
+  id value = abProvider ? abProvider(key) : nil;
+  if (value && value != NSNull.null) {
+    return value;
+  }
+  AnimaXSettingProvider provider = self.hostSettingProvider;
+  return provider ? provider(key) : nil;
+}
+
+@end

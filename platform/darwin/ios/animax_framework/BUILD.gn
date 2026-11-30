@@ -34,6 +34,8 @@ animax_framework_public_headers = [
   "service/AnimaXServiceCenter.h",
   "service/AnimaXServiceRegistry.h",
   "service/AnimaXServiceScope.h",
+  "service/AnimaXSettingService.h",
+  "service/DefaultAnimaXSettingService.h",
   "surface/AnimaXRenderTypes.h",
   "surface/AnimaXSurfaceDrawable.h",
   "util/AnimaX.h",
@@ -74,6 +76,7 @@ animax_framework_sources = [
   "service/AnimaXServiceCenter.mm",
   "service/AnimaXServiceRegistry.mm",
   "service/AnimaXServiceScope.mm",
+  "service/DefaultAnimaXSettingService.m",
   "surface/AnimaXRenderTypes.h",
   "surface/AnimaXSurfaceDrawable+Internal.h",
   "surface/AnimaXSurfaceDrawable.mm",
@@ -84,6 +87,7 @@ animax_framework_sources = [
   "util/AnimaXThreadSafeDictionary.h",
   "util/AnimaXThreadSafeDictionary.m",
   "util/AnimaXURLUtils.m",
+  "util/AnimaXUtils.h",
 ]
 
 animax_framework_sources += animax_framework_public_headers
