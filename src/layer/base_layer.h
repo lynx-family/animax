@@ -147,8 +147,8 @@ class BaseLayer : public Content,
 
   PropertyUpdateResult UpdateLayerProperty(
       PropertyUpdateContext& context) override;
-  PropertyUpdateResult AddLayerPropertyCallback(
-      PropertyUpdateContext& context) override;
+  PropertyUpdateResult AddLayerPropertyCallback(PropertyUpdateContext& context,
+                                                bool& installed) override;
 
   KeyframeAnimation* GetAnimationForProperty(LayerPropertyType type) override;
 

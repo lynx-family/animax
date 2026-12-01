@@ -368,6 +368,24 @@
   return [_player getAnimaXContext];
 }
 
+- (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *)tracks
+                    durationMs:(double)durationMs
+                    completion:(nullable AnimaXLayerPropertyAnimationCompletion)completion {
+  if ([_player respondsToSelector:_cmd]) {
+    [_player animateLayerProperties:tracks durationMs:durationMs completion:completion];
+  } else if (completion) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      completion(AnimaXLayerPropertyAnimationResultInvalid);
+    });
+  }
+}
+
+- (void)cancelLayerPropertyAnimation {
+  if ([_player respondsToSelector:_cmd]) {
+    [_player cancelLayerPropertyAnimation];
+  }
+}
+
 - (void)updateLayerProperty:(AnimaXKeyPath *)keyPath
                propertyType:(LayerPropertyType)propertyType
                       value:(AnimaXValueParam *)value

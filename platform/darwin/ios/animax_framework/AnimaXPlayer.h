@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <AnimaX/AnimaXLayerPropertyAnimation.h>
 #import <AnimaX/AnimaXPlayerProtocol.h>
 
 #ifdef __cplusplus
@@ -36,5 +37,13 @@ class AnimaXPlayer;
 // receiver or retaining a separate native lifetime.
 - (std::shared_ptr<lynx::animax::AnimaXPlayer>)getPlayerShared;
 #endif
+
+/// Animates rotation, opacity or stepped visibility tracks on an already rendered composition.
+/// The completion reports the final result on the main thread.
+- (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *_Nonnull)tracks
+                    durationMs:(double)durationMs
+                    completion:(nullable AnimaXLayerPropertyAnimationCompletion)completion;
+/// Cancels the current batch and leaves its last applied pose in place.
+- (void)cancelLayerPropertyAnimation;
 
 @end

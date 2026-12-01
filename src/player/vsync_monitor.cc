@@ -63,5 +63,20 @@ void VSyncMonitor::AsyncRequestVSync(Callback callback) {
   });
 }
 
+bool VSyncMonitor::RequestPlayerVSync(Callback callback) {
+  if (!callback_) {
+    AsyncRequestVSync(std::move(callback));
+    // An override may own its queue. Leave coalescing to that implementation.
+    return static_cast<bool>(callback_);
+  }
+
+  callback_ = [pending = std::move(callback_),
+               next = std::move(callback)](int64_t timestamp) mutable {
+    pending(timestamp);
+    next(timestamp);
+  };
+  return true;
+}
+
 }  // namespace animax
 }  // namespace lynx

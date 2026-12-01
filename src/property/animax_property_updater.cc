@@ -82,7 +82,10 @@ void AnimaXPropertyUpdater::UpdateLayerProperty(
                         AnimaXKeyPath());
   for (const auto& resolved_element : match_elements) {
     auto result = resolved_element.second->UpdateLayerProperty(context);
-    if (result != PropertyUpdateResult::kSuccess) {
+    if (result == PropertyUpdateResult::kSuccess) {
+      renderer_.RemoveLayerAnimationTarget(resolved_element.second,
+                                           context.GetLayerType());
+    } else {
       context.AddErrorType(resolved_element.first.GetDescription(), result);
     }
   }
@@ -154,9 +157,14 @@ void AnimaXPropertyUpdater::AddLayerPropertyCallback(
   }
 
   for (const auto& resolved_element : match_elements) {
-    auto result = resolved_element.second->AddLayerPropertyCallback(context);
+    bool installed = false;
+    auto result =
+        resolved_element.second->AddLayerPropertyCallback(context, installed);
     if (result != PropertyUpdateResult::kSuccess) {
       context.AddErrorType(resolved_element.first.GetDescription(), result);
+    } else if (installed) {
+      renderer_.RemoveLayerAnimationTarget(resolved_element.second,
+                                           context.GetLayerType());
     }
   }
 

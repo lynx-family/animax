@@ -39,16 +39,20 @@ class PropertyUpdateElement {
    * Registers a value callback for dynamic property updates.
    *
    * @param context The context containing value callback information
+   * @param installed Whether a non-null value callback was installed
    * @return PropertyUpdateResult
    */
   virtual PropertyUpdateResult AddLayerPropertyCallback(
-      PropertyUpdateContext& context) {
+      PropertyUpdateContext& context, bool& installed) {
+    installed = false;
     auto* animation = GetAnimationForProperty(context.GetLayerType());
-    if (animation) {
-      return PropertyUpdateUtil::HandleValueCallback(context, animation);
-    } else {
+    if (!animation) {
       return PropertyUpdateResult::kSuccess;
     }
+    auto result = PropertyUpdateUtil::HandleValueCallback(context, animation);
+    installed =
+        result == PropertyUpdateResult::kSuccess && context.HasValueCallback();
+    return result;
   }
 
   virtual KeyframeAnimation* GetAnimationForProperty(LayerPropertyType type) {

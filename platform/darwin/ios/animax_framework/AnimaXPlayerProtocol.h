@@ -6,6 +6,7 @@
 
 #import <AnimaX/AnimaXComposition.h>
 #import <AnimaX/AnimaXContext.h>
+#import <AnimaX/AnimaXLayerPropertyAnimation.h>
 #import <AnimaX/AnimaXSurfaceDrawable.h>
 #import <AnimaX/LayerPropertyType.h>
 #import <AnimaX/ResourcePropertyType.h>
@@ -150,6 +151,14 @@ typedef NS_ENUM(NSUInteger, VisibilityState) {
  * @param callback Callback to be notified with the list of AnimaXKeyPath objects
  */
 - (void)getKeysForKeyPath:(AnimaXKeyPath *)keyPath callback:(id<AnimaXKeyPathListCallback>)callback;
+
+@optional
+
+/// The completion reports the final result on the main thread.
+- (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *)tracks
+                    durationMs:(double)durationMs
+                    completion:(nullable AnimaXLayerPropertyAnimationCompletion)completion;
+- (void)cancelLayerPropertyAnimation;
 
 @end
 

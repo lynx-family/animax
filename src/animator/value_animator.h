@@ -149,6 +149,7 @@ class ValueAnimator : public std::enable_shared_from_this<ValueAnimator> {
   std::shared_ptr<VSyncMonitor> vsync_monitor_;
   std::weak_ptr<ValueAnimatorListener> listener_;
   VSyncMonitor::Callback layer_frame_callback_;
+  bool frame_request_pending_ = false;
   bool frame_clock_started_ = false;
   // Property Begin
   int32_t loop_count_ = 1;

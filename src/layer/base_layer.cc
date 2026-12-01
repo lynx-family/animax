@@ -621,10 +621,15 @@ PropertyUpdateResult BaseLayer::UpdateLayerProperty(
 }
 
 PropertyUpdateResult BaseLayer::AddLayerPropertyCallback(
-    PropertyUpdateContext& context) {
-  auto result = Content::AddLayerPropertyCallback(context);
-  if (result == PropertyUpdateResult::kSuccess && context.HasValueCallback() &&
-      transform_) {
+    PropertyUpdateContext& context, bool& installed) {
+  // Creating a 2D rotation while clearing a callback would mask 3D rotation.
+  if (context.GetLayerType() == LayerPropertyType::kTransformRotation &&
+      !context.HasValueCallback() && transform_ && !transform_->rotation_) {
+    installed = false;
+    return PropertyUpdateResult::kSuccess;
+  }
+  auto result = Content::AddLayerPropertyCallback(context, installed);
+  if (installed && transform_) {
     transform_->SetLayerAnimationValue(context.GetLayerType(), std::nullopt);
   }
   return result;
