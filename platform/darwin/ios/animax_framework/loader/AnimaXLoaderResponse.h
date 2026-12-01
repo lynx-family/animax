@@ -15,6 +15,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) PayloadType payload;
 @property(nonatomic, readonly, nullable) NSError* error;
+/// Optional: where the host originally obtained the data of this response. One of disk_cache,
+/// offline, builtin, network or unknown; other values are reported as unknown. When the data comes
+/// from a memory cache, this is where the cached data came from. Set it before calling completion.
+@property(nonatomic, copy, nullable) NSString* cacheSource;
+/// Optional: whether the host returned the data from a memory cache of the current process. It is
+/// reported only together with cacheSource.
+@property(nonatomic, assign) BOOL fromMemory;
+/// Optional: whether the host shared an identical request that was already in progress. It is
+/// reported only together with cacheSource.
+@property(nonatomic, assign) BOOL requestReused;
 
 @end
 

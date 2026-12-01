@@ -5,6 +5,7 @@
 package com.lynx.animax.loader;
 
 import android.os.OperationCanceledException;
+import android.os.SystemClock;
 import android.util.Base64;
 import androidx.annotation.RestrictTo;
 import com.lynx.animax.monitor.AnimaXMonitorUtil;
@@ -25,8 +26,9 @@ public final class AnimaXResourceLoadInfo {
   // Matches UriInfo::ContentType in the player.
   private static final String[] TYPES = {"json", "zip", "font", "image", "video", "audio"};
 
-  private static final List<String> HITS =
-      Arrays.asList("memory", "disk", "offline", "http_cache", "http_revalidated", "cdn_cache");
+  // Sources a host may report. Anything else is reported as unknown.
+  private static final List<String> CACHE_SOURCES =
+      Arrays.asList("disk_cache", "offline", "builtin", "network");
 
   private final ResourceLoadReporter mReporter;
   private volatile String mSource = AnimaXMonitorUtil.SRC_URL_UNKNOWN;
@@ -44,7 +46,9 @@ public final class AnimaXResourceLoadInfo {
     final String url = request.getUri();
     final String source =
         AnimaXMonitorUtil.clearUrlQuery(contentType == 0 || contentType == 1 ? url : mSource);
-    Map<AnimaXLoaderResponse<?>, String> sources = new ConcurrentHashMap<>();
+    // Filled by the Lynx adapter, which cannot call the setters of older SDK versions.
+    Map<AnimaXLoaderResponse<?>, Map<String, Object>> results = new ConcurrentHashMap<>();
+    final long startTime = SystemClock.elapsedRealtime();
     completion.setResourceLoadObserver(response -> {
       Object data = response == null ? null : response.getData();
       boolean success = (data instanceof byte[] && ((byte[]) data).length > 0)
@@ -52,10 +56,6 @@ public final class AnimaXResourceLoadInfo {
           || data instanceof IAnimaXCloseableBitmapReference;
       boolean cancelled =
           data instanceof CancellationException || data instanceof OperationCanceledException;
-      String hostSource = success ? sources.get(response) : null;
-      String cacheSource = success
-          ? cacheSource(hostSource != null ? hostSource : response.getCacheSource())
-          : "unknown";
       Map<String, Object> event = new HashMap<>();
       event.put("request_id", UUID.randomUUID().toString());
       event.put("phase", "consume");
@@ -63,18 +63,30 @@ public final class AnimaXResourceLoadInfo {
           contentType >= 0 && contentType < TYPES.length ? TYPES[contentType] : "unknown");
       event.put("resource_url_hash", urlHash(url));
       event.put("status", success ? "success" : cancelled ? "cancelled" : "failed");
-      event.put("cache_source", cacheSource);
+      event.put("cache_source", "unknown");
+      if (success) {
+        Map<String, Object> result = results.get(response);
+        Object hostSource =
+            result != null ? result.get("cache_source") : completion.getCacheSource();
+        if (hostSource != null) {
+          boolean fromMemory = result != null ? Boolean.TRUE.equals(result.get("from_memory"))
+                                              : completion.isFromMemory();
+          boolean reused = result != null ? Boolean.TRUE.equals(result.get("request_reused"))
+                                          : completion.isRequestReused();
+          event.put("cache_source", cacheSource(hostSource));
+          event.put("from_memory", fromMemory ? 1 : 0);
+          event.put("request_reused", reused ? 1 : 0);
+        }
+      }
+      event.put("duration_ms", completion.getCompleteTime() - startTime);
       event.put(AnimaXMonitorUtil.KEY_SRC_URL, source);
       mReporter.reportResourceLoad(event);
     });
-    loader.loadWithCacheSource(request, completion, sources);
+    loader.loadWithResponseInfo(request, completion, results);
   }
 
   private static String cacheSource(Object source) {
-    return HITS.contains(source) || "network".equals(source) || "in_flight".equals(source)
-            || "builtin".equals(source)
-        ? (String) source
-        : "unknown";
+    return CACHE_SOURCES.contains(source) ? (String) source : "unknown";
   }
 
   private static String urlHash(String url) {

@@ -8,10 +8,14 @@ import androidx.annotation.RestrictTo;
 import java.util.Map;
 
 public interface IAnimaXLoader {
-  // Only for XElement built against older SDKs. Remove once it uses ResourceLoadReporter.
+  // Only for XElement built against older SDKs, which cannot call the setters of
+  // AnimaXLoaderResponse. It maps each response to its cache_source, from_memory and
+  // request_reused.
+  // Remove once XElement can use the setters.
   @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-  default void loadWithCacheSource(IAnimaXLoaderRequest request,
-      IAnimaXLoaderCompletionHandler completion, Map<AnimaXLoaderResponse<?>, String> sources) {
+  default void loadWithResponseInfo(IAnimaXLoaderRequest request,
+      IAnimaXLoaderCompletionHandler completion,
+      Map<AnimaXLoaderResponse<?>, Map<String, Object>> results) {
     load(request, completion);
   }
 
