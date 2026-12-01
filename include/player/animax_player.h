@@ -21,6 +21,7 @@
 #include "include/player/animax_fit_position.h"
 #include "include/player/animax_surface.h"
 #include "include/player/composition_binding.h"
+#include "include/property/layer_property_animation.h"
 #include "include/property/property_update_request.h"
 
 namespace lynx {
@@ -393,6 +394,27 @@ class ANIMAX_EXPORT AnimaXPlayer
    * @param request The layer static property update request
    */
   void UpdateLayerProperty(std::unique_ptr<LayerStaticRequest> request);
+  /**
+   * Animates properties of existing layers independently of timeline progress.
+   * One renderer frame applies all tracks. Supports rotation (2D or X/Y/Z),
+   * transform opacity (0–100), and stepped visibility (0 or 1). Duration is in
+   * milliseconds. A valid request replaces the running property animation,
+   * while an invalid request leaves it running. Frames use the player's
+   * VSync monitor and maximum frame rate. The callback is posted to the
+   * AnimaX control thread after the last frame is submitted or cancellation
+   * completes.
+   * The player must have a valid, ready, visible surface. Surface loss,
+   * recreation, or visibility loss cancels playback and restores previous
+   * overrides. A valid resize continues playback. Composition replacement
+   * discards the old pose. Completion or explicit cancellation retains the
+   * last applied pose. A subsequent static update or a new dynamic callback
+   * can take ownership of that property.
+   */
+  void AnimateLayerProperties(std::vector<LayerPropertyAnimationTrack> tracks,
+                              double duration_ms,
+                              LayerPropertyAnimationCallback completion);
+  /** Cancels property animation and leaves its last applied pose in place. */
+  void CancelLayerPropertyAnimation();
   /**
    * Updates a resource property on the GPU thread.
    * @param request The resource property update request

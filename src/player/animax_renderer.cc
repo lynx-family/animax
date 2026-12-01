@@ -5,7 +5,11 @@
 #include "src/player/animax_renderer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "include/player/animax_player.h"
@@ -14,6 +18,7 @@
 #include "src/base/monitor/animax_metric_names.h"
 #include "src/base/monitor/animax_metrics_manager.h"
 #include "src/base/monitor/trace_event.h"
+#include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
 #include "src/base/util/event_warning_checker.h"
 #include "src/base/util/memory_calculator.h"
@@ -34,6 +39,68 @@
 namespace lynx {
 namespace animax {
 
+namespace {
+
+bool IsValidAnimationTrack(const LayerPropertyAnimationTrack& track) {
+  if (track.key_path.empty() || !std::isfinite(track.from) ||
+      !std::isfinite(track.to) ||
+      std::abs(track.from) > std::numeric_limits<float>::max() ||
+      std::abs(track.to) > std::numeric_limits<float>::max()) {
+    return false;
+  }
+  if (track.step_at && !(*track.step_at >= 0 && *track.step_at <= 1)) {
+    return false;
+  }
+  if (track.property == LayerPropertyType::kVisibility) {
+    return track.step_at && (track.from == 0 || track.from == 1) &&
+           (track.to == 0 || track.to == 1);
+  }
+  if (track.property == LayerPropertyType::kTransformOpacity) {
+    return track.from >= 0 && track.from <= 100 && track.to >= 0 &&
+           track.to <= 100;
+  }
+  return true;
+}
+
+void PostLayerPropertyCompletion(LayerPropertyAnimationCallback completion,
+                                 LayerPropertyAnimationResult result) {
+  if (completion) {
+    GetAnimaXMainThread()->PostTask([completion = std::move(completion),
+                                     result]() mutable { completion(result); });
+  }
+}
+
+}  // namespace
+
+struct AnimaXRenderer::LayerPropertyAnimation {
+  struct Target {
+    BaseLayer* layer;
+    std::optional<double> previous_value;
+  };
+
+  struct Track {
+    LayerPropertyType property;
+    double from;
+    double to;
+    std::optional<double> step_at;
+    std::vector<Target> targets;
+
+    double Sample(double progress) const {
+      if (step_at) {
+        return progress < *step_at ? from : to;
+      }
+      return from * (1 - progress) + to * progress;
+    }
+  };
+
+  std::vector<Track> tracks;
+  LayerPropertyAnimationCallback completion;
+  double duration_ms = 0;
+  uint64_t generation = 0;
+  std::optional<int64_t> start_ns;
+  bool applied_pose = false;
+};
+
 AnimaXRenderer::AnimaXRenderer(
     std::weak_ptr<AnimaXPlaybackEventHandler> weak_playback_handler)
     : weak_playback_handler_(std::move(weak_playback_handler)) {
@@ -41,7 +108,9 @@ AnimaXRenderer::AnimaXRenderer(
   gpu_thread_recorder_.SetFPSListener(weak_playback_handler_);
 }
 
-AnimaXRenderer::~AnimaXRenderer() = default;
+AnimaXRenderer::~AnimaXRenderer() {
+  FinishLayerPropertyAnimation(LayerPropertyAnimationResult::kCancelled);
+}
 
 void AnimaXRenderer::Init(std::shared_ptr<AnimaXPlayerContext> context) {
   DCHECK(context);
@@ -100,7 +169,11 @@ void AnimaXRenderer::UpdateSurfaceInternal(
   } else {
     // When the surface changes, seek to the current frame, ensure it is
     // rendered on the new surface.
-    OnRerender();
+    if (has_pending_layer_frame_) {
+      DrawPendingLayerState();
+    } else {
+      OnRerender();
+    }
   }
 }
 
@@ -114,6 +187,7 @@ void AnimaXRenderer::CreateSurface(SurfaceCreationFactory creation_factory) {
   if (is_destroyed_) {
     return;
   }
+  auto completion = TakeInterruptedLayerPropertyAnimation();
   ReleaseSurface();
   ANIMAX_TRACE_EVENT_BEGIN(kCreateSurface);
   auto surface = creation_factory();
@@ -123,6 +197,8 @@ void AnimaXRenderer::CreateSurface(SurfaceCreationFactory creation_factory) {
   } else {
     ANIMAX_LOGI("CreateSurface failed, surface is null");
   }
+  PostLayerPropertyCompletion(std::move(completion),
+                              LayerPropertyAnimationResult::kCancelled);
 }
 
 void AnimaXRenderer::UpdateEstimatedMemoryUsage() {
@@ -164,17 +240,33 @@ void AnimaXRenderer::UpdateSurface(SurfaceUpdateFactory update_factory) {
     new_surface = update_factory(nullptr);
     ANIMAX_TRACE_EVENT_END();
   }
+  LayerPropertyAnimationCallback completion;
+  if (!old_surface_valid || !new_surface || !new_surface->Valid()) {
+    completion = TakeInterruptedLayerPropertyAnimation();
+  }
   if (new_surface) {
     UpdateSurfaceInternal(std::move(new_surface));
   } else {
     ANIMAX_LOGI("UpdateSurface failed, new_surface is null");
   }
+  PostLayerPropertyCompletion(std::move(completion),
+                              LayerPropertyAnimationResult::kCancelled);
 }
 
 void AnimaXRenderer::UpdateComposition(
     int32_t src_index, std::shared_ptr<CompositionModel> model) {
+  auto completion = TakeLayerPropertyAnimationCallback();
+  audio_controllers_.clear();
+  layer_.reset();
+  layer_model_.reset();
+  canvas_matrix_.reset();
+  has_rendered_first_frame_ = false;
   model_ = std::move(model);
+  latest_progress_ = 0;
+  has_pending_layer_frame_ = false;
   StartAnimationIfNeeded();
+  PostLayerPropertyCompletion(std::move(completion),
+                              LayerPropertyAnimationResult::kCancelled);
 }
 
 void AnimaXRenderer::SubmitComposition(
@@ -245,6 +337,9 @@ void AnimaXRenderer::SubmitComposition(
     return;
   }
 
+  auto layer_completion = TakeLayerPropertyAnimationCallback();
+  latest_progress_ = 0;
+  has_pending_layer_frame_ = false;
   // Layer teardown may release platform media and must stay outside all locks.
   OnPause();
   audio_controllers_.clear();
@@ -264,6 +359,8 @@ void AnimaXRenderer::SubmitComposition(
   // Installation succeeds even with no drawable Surface. Surface restoration
   // initializes this model later; ready and firstframe are separate events.
   StartAnimationIfNeeded();
+  PostLayerPropertyCompletion(std::move(layer_completion),
+                              LayerPropertyAnimationResult::kCancelled);
 }
 
 bool AnimaXRenderer::IsCurrentInstallation(uint64_t installation_id) const {
@@ -358,15 +455,34 @@ void AnimaXRenderer::StartAnimation() {
   });
 }
 
+bool AnimaXRenderer::CanRender() const {
+  return !(disable_render_in_background_ && is_in_background_.load()) &&
+         !is_destroyed_ && layer_ && surface_ && surface_->Valid() &&
+         !is_invalid_platform_surface_;
+}
+
+bool AnimaXRenderer::CanRenderLayerAnimation() const {
+  return layer_animation_hidden_flags_ == 0 && !is_in_background_.load() &&
+         CanRender();
+}
+
 void AnimaXRenderer::Render(double progress) {
-  if (disable_render_in_background_ && is_in_background_.load()) {
-    return;
+  latest_progress_ = progress;
+  if (layer_animation_) {
+    has_pending_layer_frame_ = true;
+  } else if (DrawFrame(progress, std::nullopt)) {
+    has_pending_layer_frame_ = false;
   }
-  if (is_destroyed_ || !layer_ || !surface_ || !surface_->Valid() ||
-      is_invalid_platform_surface_) {
-    return;
+}
+
+bool AnimaXRenderer::DrawFrame(double progress,
+                               std::optional<double> property_progress) {
+  if (!CanRender()) {
+    return false;
   }
 
+  const uint64_t generation =
+      property_progress ? layer_animation_->generation : 0;
   ANIMAX_TRACE_EVENT(kRenderFrame);
 
   ANIMAX_TRACE_EVENT_BEGIN(kInterpolateFrame);
@@ -374,12 +490,32 @@ void AnimaXRenderer::Render(double progress) {
   layer_->SetProgress(progress);
   ANIMAX_TRACE_EVENT_END();
 
+  if (property_progress &&
+      (!layer_animation_ || layer_animation_->generation != generation ||
+       !CanRenderLayerAnimation())) {
+    Trace(TraceEventType::kRenderFrameEnd);
+    return false;
+  }
+
   ANIMAX_TRACE_EVENT_BEGIN(kDrawFrame);
   Canvas* canvas = surface_->Canvas();
   if (!canvas) {
     ANIMAX_TRACE_EVENT_END();
     Trace(TraceEventType::kRenderFrameEnd);
-    return;
+    return false;
+  }
+  if (property_progress) {
+    for (auto& track : layer_animation_->tracks) {
+      const double value = track.Sample(*property_progress);
+      for (auto& target : track.targets) {
+        if (!layer_animation_->applied_pose) {
+          target.previous_value =
+              target.layer->GetLayerAnimationValue(track.property);
+        }
+        target.layer->ApplyLayerAnimationValue(track.property, value);
+      }
+    }
+    layer_animation_->applied_pose = true;
   }
   canvas->Save();
   ResizeCanvas(*canvas);
@@ -406,10 +542,246 @@ void AnimaXRenderer::Render(double progress) {
   NotifyFirstFrameIfNeeded();
 
   Trace(TraceEventType::kRenderFrameEnd);
+  return true;
+}
+
+void AnimaXRenderer::AnimateLayerProperties(
+    const std::vector<LayerPropertyAnimationTrack>& tracks, double duration_ms,
+    LayerPropertyAnimationCallback completion) {
+  const auto invalid = [&completion]() {
+    PostLayerPropertyCompletion(std::move(completion),
+                                LayerPropertyAnimationResult::kInvalid);
+  };
+  if (!CanRenderLayerAnimation() || !has_rendered_first_frame_ ||
+      tracks.empty() || !std::isfinite(duration_ms) || duration_ms < 0) {
+    invalid();
+    return;
+  }
+
+  std::unordered_map<BaseLayer*, std::unordered_map<LayerPropertyType, size_t>>
+      track_indices;
+  auto animation = std::make_unique<LayerPropertyAnimation>();
+  for (const auto& track : tracks) {
+    if (!IsValidAnimationTrack(track)) {
+      invalid();
+      return;
+    }
+
+    ResolvedKeyPathElements matches;
+    layer_->ResolveKeyPath(AnimaXKeyPath(track.key_path), 0, matches,
+                           AnimaXKeyPath());
+    if (matches.empty()) {
+      invalid();
+      return;
+    }
+
+    LayerPropertyAnimation::Track bound{
+        track.property, track.from, track.to, track.step_at, {}};
+    const size_t track_index = animation->tracks.size();
+    for (const auto& match : matches) {
+      auto* layer = match.second->AsBaseLayer();
+      if (!layer || !layer->CanAnimateLayerProperty(track.property)) {
+        invalid();
+        return;
+      }
+      const auto [owner, inserted] =
+          track_indices[layer].try_emplace(track.property, track_index);
+      if (!inserted && owner->second != track_index) {
+        invalid();
+        return;
+      }
+      // Multiple layers can resolve the same shared matte within one track.
+      if (inserted) {
+        bound.targets.push_back({layer, std::nullopt});
+      }
+    }
+    animation->tracks.push_back(std::move(bound));
+  }
+
+  auto previous = TakeLayerPropertyAnimationCallback();
+  animation->completion = std::move(completion);
+  animation->duration_ms = duration_ms;
+  animation->generation = ++next_layer_animation_generation_;
+  layer_animation_ = std::move(animation);
+  RequestLayerPropertyFrame();
+  PostLayerPropertyCompletion(std::move(previous),
+                              LayerPropertyAnimationResult::kCancelled);
+}
+
+void AnimaXRenderer::RequestLayerPropertyFrame(int redraw_attempts) {
+  if (!layer_animation_ &&
+      (!has_pending_layer_frame_ || !CanRenderLayerAnimation())) {
+    return;
+  }
+  auto context = weak_context_.lock();
+  auto controller = weak_controller_actor_.lock();
+  if (!context || !controller) {
+    InterruptLayerPropertyAnimation();
+    return;
+  }
+
+  const auto generation = next_layer_animation_generation_;
+  controller->Act([weak_renderer = context->weak_renderer_actor, generation,
+                   redraw_attempts](auto& main) {
+    main->RequestLayerPropertyFrame([weak_renderer, generation,
+                                     redraw_attempts](int64_t timestamp_ns) {
+      if (auto actor = weak_renderer.lock()) {
+        actor->Act([generation, timestamp_ns, redraw_attempts](auto& renderer) {
+          renderer->RenderLayerPropertyFrame(generation, timestamp_ns,
+                                             redraw_attempts);
+        });
+      }
+    });
+  });
+}
+
+void AnimaXRenderer::RenderLayerPropertyFrame(uint64_t generation,
+                                              int64_t timestamp_ns,
+                                              int redraw_attempts) {
+  if (next_layer_animation_generation_ != generation) {
+    return;
+  }
+  if (!layer_animation_) {
+    DrawPendingLayerState(redraw_attempts);
+    return;
+  }
+  if (layer_animation_->tracks.empty()) {
+    has_pending_layer_frame_ = true;
+    CancelLayerPropertyAnimation();
+    return;
+  }
+  auto& animation = *layer_animation_;
+  if (!animation.start_ns) {
+    animation.start_ns = timestamp_ns;
+  }
+  const double elapsed_ms =
+      static_cast<double>(timestamp_ns - *animation.start_ns) / 1e6;
+  const double progress =
+      animation.duration_ms == 0
+          ? 1
+          : std::clamp(elapsed_ms / animation.duration_ms, 0.0, 1.0);
+  const bool pending = std::exchange(has_pending_layer_frame_, false);
+  const bool drew_frame = DrawFrame(latest_progress_, progress);
+  if (!drew_frame) {
+    has_pending_layer_frame_ |= pending;
+  }
+  if (!layer_animation_ || layer_animation_->generation != generation) {
+    return;
+  }
+  if (!drew_frame) {
+    if (redraw_attempts > 0 && CanRenderLayerAnimation()) {
+      RequestLayerPropertyFrame(redraw_attempts - 1);
+      return;
+    }
+    InterruptLayerPropertyAnimation();
+    RequestLayerPropertyFrame();
+  } else if (progress == 1 && !layer_animation_->tracks.empty()) {
+    FinishLayerPropertyAnimation(LayerPropertyAnimationResult::kFinished);
+  } else {
+    // Schedule the next tick only after the GPU thread handled this one.
+    RequestLayerPropertyFrame();
+  }
+}
+
+LayerPropertyAnimationCallback
+AnimaXRenderer::TakeLayerPropertyAnimationCallback() {
+  if (!layer_animation_) {
+    return nullptr;
+  }
+  auto animation = std::move(layer_animation_);
+  return std::move(animation->completion);
+}
+
+void AnimaXRenderer::FinishLayerPropertyAnimation(
+    LayerPropertyAnimationResult result) {
+  PostLayerPropertyCompletion(TakeLayerPropertyAnimationCallback(), result);
+}
+
+void AnimaXRenderer::CancelLayerPropertyAnimation() {
+  auto completion = TakeLayerPropertyAnimationCallback();
+  DrawPendingLayerState();
+  PostLayerPropertyCompletion(std::move(completion),
+                              LayerPropertyAnimationResult::kCancelled);
+}
+
+void AnimaXRenderer::RemoveLayerAnimationTarget(const KeyPathElement* element,
+                                                LayerPropertyType property) {
+  if (!layer_animation_) {
+    return;
+  }
+  auto& tracks = layer_animation_->tracks;
+  for (auto& track : tracks) {
+    if (track.property != property) {
+      continue;
+    }
+    // A newer property update owns this value, including after interruption.
+    auto& targets = track.targets;
+    targets.erase(std::remove_if(targets.begin(), targets.end(),
+                                 [element](const auto& target) {
+                                   return target.layer == element;
+                                 }),
+                  targets.end());
+  }
+  tracks.erase(
+      std::remove_if(tracks.begin(), tracks.end(),
+                     [](const auto& track) { return track.targets.empty(); }),
+      tracks.end());
+}
+
+LayerPropertyAnimationCallback
+AnimaXRenderer::TakeInterruptedLayerPropertyAnimation() {
+  if (layer_animation_ && layer_animation_->applied_pose) {
+    for (const auto& track : layer_animation_->tracks) {
+      for (const auto& target : track.targets) {
+        target.layer->RestoreLayerAnimationValue(track.property,
+                                                 target.previous_value);
+      }
+    }
+    has_pending_layer_frame_ = true;
+  }
+  return TakeLayerPropertyAnimationCallback();
+}
+
+void AnimaXRenderer::InterruptLayerPropertyAnimation() {
+  PostLayerPropertyCompletion(TakeInterruptedLayerPropertyAnimation(),
+                              LayerPropertyAnimationResult::kCancelled);
+}
+
+void AnimaXRenderer::DrawPendingLayerState(int redraw_attempts) {
+  if (layer_animation_ || !has_pending_layer_frame_ ||
+      !CanRenderLayerAnimation()) {
+    return;
+  }
+  has_pending_layer_frame_ = false;
+  if (!DrawFrame(latest_progress_, std::nullopt)) {
+    has_pending_layer_frame_ = true;
+    // A recovery event may arrive before a canvas is available. Retry even if
+    // the main timeline is paused, then leave the frame pending.
+    if (redraw_attempts > 1) {
+      RequestLayerPropertyFrame(redraw_attempts - 1);
+    }
+  }
+}
+
+void AnimaXRenderer::SetLayerPropertyAnimationVisibility(VisibilityState state,
+                                                         bool visible) {
+  const auto flag = static_cast<uint8_t>(state);
+  if (visible) {
+    layer_animation_hidden_flags_ &= ~flag;
+    DrawPendingLayerState();
+  } else {
+    layer_animation_hidden_flags_ |= flag;
+    InterruptLayerPropertyAnimation();
+  }
 }
 
 void AnimaXRenderer::SetInBackground(bool is_in_background) {
   is_in_background_.store(is_in_background);
+  if (is_in_background) {
+    InterruptLayerPropertyAnimation();
+  } else {
+    DrawPendingLayerState();
+  }
 }
 
 void AnimaXRenderer::OnTap(float x, float y) {
@@ -517,6 +889,8 @@ void AnimaXRenderer::Destroy() {
     layer_playback_handler_ = nullptr;
   }
   model_ = nullptr;
+  has_pending_layer_frame_ = false;
+  FinishLayerPropertyAnimation(LayerPropertyAnimationResult::kCancelled);
 }
 
 void AnimaXRenderer::MarkDestroyed() { is_destroyed_ = true; }
@@ -525,6 +899,11 @@ void AnimaXRenderer::MarkPlatformSurfaceAsInvalid(bool is_invalid) {
   is_invalid_platform_surface_ = is_invalid;
   if (!is_invalid && installation_id_ != 0 && !installed_model_initialized_) {
     StartAnimationIfNeeded();
+  }
+  if (is_invalid) {
+    InterruptLayerPropertyAnimation();
+  } else {
+    DrawPendingLayerState();
   }
 }
 
@@ -623,34 +1002,32 @@ void AnimaXRenderer::NotifyFirstFrameIfNeeded() {
 }
 
 void AnimaXRenderer::Reload() {
+  auto completion = TakeInterruptedLayerPropertyAnimation();
   if (installation_id_ != 0) {
     if (!installed_model_initialized_) {
       StartAnimationIfNeeded();
-      return;
-    }
-    if (auto controller = weak_controller_actor_.lock()) {
+    } else if (auto controller = weak_controller_actor_.lock()) {
       controller->Act([id = installation_id_](auto& impl) {
         impl->NotifyInstallationFrameEvent(Event::kReady, id);
       });
     }
+    PostLayerPropertyCompletion(std::move(completion),
+                                LayerPropertyAnimationResult::kCancelled);
     return;
   }
   auto controller_actor = weak_controller_actor_.lock();
-  if (!controller_actor) {
-    return;
+  if (controller_actor && model_) {
+    controller_actor->Act([](auto& controller) {
+      controller->NotifyCurrentFrameEvent(Event::kCompositionReady);
+    });
+    if (surface_) {
+      controller_actor->Act([](auto& controller) {
+        controller->NotifyCurrentFrameEvent(Event::kReady);
+      });
+    }
   }
-  if (!model_) {
-    return;
-  }
-  controller_actor->Act([](auto& controller) {
-    controller->NotifyCurrentFrameEvent(Event::kCompositionReady);
-  });
-  if (!surface_) {
-    return;
-  }
-  controller_actor->Act([](auto& controller) {
-    controller->NotifyCurrentFrameEvent(Event::kReady);
-  });
+  PostLayerPropertyCompletion(std::move(completion),
+                              LayerPropertyAnimationResult::kCancelled);
 }
 
 bool AnimaXRenderer::IsCompositionAssetsLoaded() {

@@ -14,6 +14,7 @@
 #import "AnimaXResourceLoaderHolder.h"
 #import "AnimaXSurfaceDrawable+Internal.h"
 
+#include <limits>
 #include <map>
 #include <string>
 
@@ -74,6 +75,26 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
 
 }  // namespace animax
 }  // namespace lynx
+
+@implementation AnimaXLayerPropertyAnimationTrack
+
+- (instancetype)initWithPropertyType:(LayerPropertyType)propertyType
+                             keyPath:(NSArray<NSString *> *)keyPath
+                           fromValue:(double)fromValue
+                             toValue:(double)toValue
+                              stepAt:(nullable NSNumber *)stepAt {
+  self = [super init];
+  if (self) {
+    _propertyType = propertyType;
+    _keyPath = [keyPath copy];
+    _fromValue = fromValue;
+    _toValue = toValue;
+    _stepAt = stepAt;
+  }
+  return self;
+}
+
+@end
 
 @interface AnimaXPlayer ()
 @property(nonatomic) AnimaXResourceLoaderHolder *resourceLoader;
@@ -478,6 +499,62 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
 }
 
 #pragma mark - Property Updates
+- (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *)tracks
+                    durationMs:(double)durationMs
+                    completion:(nullable AnimaXLayerPropertyAnimationCompletion)completion {
+  using lynx::animax::LayerPropertyAnimationResult;
+  auto complete = [completion](LayerPropertyAnimationResult result) {
+    if (completion) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        completion(static_cast<AnimaXLayerPropertyAnimationResult>(result));
+      });
+    }
+  };
+
+  if (!_player || ![tracks isKindOfClass:NSArray.class] || tracks.count == 0) {
+    complete(LayerPropertyAnimationResult::kInvalid);
+    return;
+  }
+
+  std::vector<lynx::animax::LayerPropertyAnimationTrack> nativeTracks;
+  nativeTracks.reserve(tracks.count);
+  for (AnimaXLayerPropertyAnimationTrack *track in tracks) {
+    if (![track isKindOfClass:AnimaXLayerPropertyAnimationTrack.class] ||
+        ![track.keyPath isKindOfClass:NSArray.class] ||
+        track.propertyType > std::numeric_limits<uint16_t>::max() ||
+        (track.stepAt && ![track.stepAt isKindOfClass:NSNumber.class])) {
+      complete(LayerPropertyAnimationResult::kInvalid);
+      return;
+    }
+    std::vector<std::string> keys;
+    keys.reserve(track.keyPath.count);
+    for (NSString *key in track.keyPath) {
+      NSData *keyData =
+          [key isKindOfClass:NSString.class] ? [key dataUsingEncoding:NSUTF8StringEncoding] : nil;
+      if (keyData.length == 0) {
+        complete(LayerPropertyAnimationResult::kInvalid);
+        return;
+      }
+      keys.emplace_back(static_cast<const char *>(keyData.bytes), keyData.length);
+    }
+    nativeTracks.push_back({
+        static_cast<lynx::animax::LayerPropertyType>(track.propertyType),
+        std::move(keys),
+        track.fromValue,
+        track.toValue,
+        track.stepAt ? std::optional<double>(track.stepAt.doubleValue) : std::nullopt,
+    });
+  }
+
+  _player->AnimateLayerProperties(std::move(nativeTracks), durationMs, std::move(complete));
+}
+
+- (void)cancelLayerPropertyAnimation {
+  if (_player) {
+    _player->CancelLayerPropertyAnimation();
+  }
+}
+
 - (void)updateLayerProperty:(AnimaXKeyPath *)keyPath
                propertyType:(LayerPropertyType)propertyType
                       value:(AnimaXValueParam *)value

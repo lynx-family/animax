@@ -24,6 +24,7 @@ animax_framework_public_headers = [
   "property/AnimaXFrameInfo.h",
   "property/AnimaXKeyPath.h",
   "property/AnimaXKeyPathListCallback.h",
+  "property/AnimaXLayerPropertyAnimation.h",
   "property/AnimaXPropertyCallback.h",
   "property/AnimaXValueCallback.h",
   "property/AnimaXValueParam.h",

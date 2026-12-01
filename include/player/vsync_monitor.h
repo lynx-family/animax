@@ -31,6 +31,8 @@ class ANIMAX_EXPORT VSyncMonitor
   virtual void RequestVSync(Callback callback);
 
  private:
+  friend class ValueAnimator;
+  bool RequestPlayerVSync(Callback callback);
   Callback callback_{};
   std::atomic<uint64_t> token_{0};
 };

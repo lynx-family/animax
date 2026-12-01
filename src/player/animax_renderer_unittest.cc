@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <functional>
 #include <future>
 #include <memory>
@@ -22,12 +23,18 @@
 #include "include/player/animax_surface.h"
 #include "include/player/vsync_monitor.h"
 #include "include/property/property_update_request.h"
+#include "skity/graphic/bitmap.hpp"
+#include "skity/render/canvas.hpp"
+#include "src/base/thread/task_runner.h"
 #include "src/layer/composition_layer.h"
 #include "src/model/composition_model.h"
 #include "src/model/text/font_character_model.h"
+#include "src/parser/composition_parser.h"
 #include "src/player/animax_main_controller.h"
 #include "src/player/animax_playback_event_handler.h"
+#include "src/player/animax_player_context.h"
 #include "src/player/layer_query.h"
+#include "src/player/vsync_dispatcher.h"
 #include "src/render/canvas.h"
 
 using namespace lynx::animax;
@@ -825,3 +832,967 @@ TEST_F(AnimaXRendererCompositionTest,
   EXPECT_FALSE(player_->IsCurrentInstallation(2));
   EXPECT_DOUBLE_EQ(installed->GetTimelineDurationMs(), InstalledDurationMs());
 }
+
+namespace {
+
+constexpr char kLayerAnimationComposition[] = R"({
+  "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,"ddd":1,
+  "assets":[{"id":"card","layers":[
+    {"ind":1,"ty":1,"nm":"card-button","sw":16,"sh":16,"sc":"#0000ff",
+     "ip":0,"op":60,"st":0,"ks":{}}
+  ]}],"layers":[
+    {"ind":5,"ty":0,"nm":"card-group","refId":"card","w":64,"h":64,
+     "ip":0,"op":60,"st":0,"ks":{}},
+    {"ind":1,"ty":3,"nm":"pivot","ddd":1,"ip":0,"op":60,"st":0,
+     "ks":{"ry":{"a":0,"k":0},"rz":{"a":0,"k":0},"o":{"a":0,"k":100}}},
+    {"ind":2,"ty":1,"nm":"front","sw":16,"sh":16,"sc":"#ff0000",
+     "ip":0,"op":60,"st":0,"ks":{"o":{"a":0,"k":100}}},
+    {"ind":3,"ty":1,"nm":"back","hd":true,"sw":16,"sh":16,"sc":"#ffffff",
+     "ip":0,"op":60,"st":0,"ks":{}},
+    {"ind":4,"ty":3,"nm":"wheel","ip":0,"op":60,"st":0,"ks":{"p":{"a":1,
+     "k":[{"t":0,"s":[0,0,0],"e":[60,0,0],
+           "i":{"x":1,"y":1},"o":{"x":0,"y":0}},{"t":60,"s":[60,0,0]}]}}}
+  ]
+})";
+
+class LayerAnimationSurface : public AnimaXSurface {
+ public:
+  explicit LayerAnimationSurface(int& frames)
+      : AnimaXSurface(64, 64),
+        skity_canvas_(skity::Canvas::MakeSoftwareCanvas(&bitmap_)),
+        canvas_(skity_canvas_.get(), 64, 64, nullptr),
+        frames_(frames) {}
+
+  void Flush() override { ++frames_; }
+  lynx::animax::Canvas* Canvas() override {
+    ++canvas_requests;
+    return has_canvas ? &canvas_ : nullptr;
+  }
+  AnimaXBackend Type() const override { return AnimaXBackend::kSoftware; }
+  bool Valid() const override { return true; }
+  using AnimaXSurface::Resize;
+
+  skity::Color GetPixel(uint32_t x, uint32_t y) {
+    return bitmap_.GetPixel(x, y);
+  }
+
+  bool has_canvas = true;
+  int canvas_requests = 0;
+
+ private:
+  skity::Bitmap bitmap_{64, 64};
+  std::unique_ptr<skity::Canvas> skity_canvas_;
+  lynx::animax::Canvas canvas_;
+  int& frames_;
+};
+
+class AnimaXLayerAnimationTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    holder_ = GetAnimaXGPUThreadHolder(false);
+    context_ = std::make_shared<AnimaXPlayerContext>();
+    vsync_monitor_ = std::make_shared<VSyncMonitor>();
+    controller_ =
+        std::make_shared<lynx::shell::LynxActor<AnimaXMainController>>(
+            std::make_unique<AnimaXMainController>(
+                std::weak_ptr<AnimaXPlayer>{}, vsync_monitor_,
+                std::weak_ptr<AnimaXPlaybackEventHandler>{}),
+            GetAnimaXMainThread());
+    controller_->ActSync(
+        [](auto& controller) { controller->SetAutoplay(false); });
+    context_->weak_main_controller = controller_;
+    actor_ = std::make_shared<lynx::shell::LynxActor<AnimaXRenderer>>(
+        std::make_unique<AnimaXRenderer>(
+            std::weak_ptr<AnimaXPlaybackEventHandler>{}),
+        holder_->Get());
+    context_->weak_renderer_actor = actor_;
+    actor_->ActSync([this](auto& renderer) {
+      renderer->Init(context_);
+      renderer->CreateSurface([this]() -> std::unique_ptr<AnimaXSurface> {
+        auto surface = std::make_unique<LayerAnimationSurface>(frames_);
+        surface_ = surface.get();
+        return surface;
+      });
+      renderer->UpdateComposition(
+          0, CompositionParser::Parse(kLayerAnimationComposition,
+                                      std::strlen(kLayerAnimationComposition),
+                                      1.0f, true));
+      renderer->Render(0);
+    });
+    ASSERT_EQ(frames_, 1);
+  }
+
+  void TearDown() override {
+    if (bound_player_) {
+      bound_player_->Destroy();
+      EXPECT_TRUE(WaitForRenderer(*bound_player_));
+    }
+    if (actor_) {
+      actor_->ActSync([](auto& renderer) { renderer->Destroy(); });
+    }
+    controller_->ActSync([](auto&) {});
+  }
+
+  void InstallBoundComposition(uint64_t id) {
+    auto model = CompositionParser::Parse(
+        kLayerAnimationComposition, std::strlen(kLayerAnimationComposition),
+        1.0f, true);
+    auto request = bound_player_->BeginCompositionBinding(id, {});
+    bound_player_->SubmitComposition(
+        std::move(request), [model = std::move(model)] {
+          return CompositionBindingCommitResult{model, {}, {}};
+        });
+  }
+
+  void StartBoundPlayer() {
+    auto ready = std::make_shared<std::promise<void>>();
+    auto first_frame = ready->get_future();
+    bound_player_ =
+        AnimaXPlayerBuilder()
+            .SetScale(1.0f)
+            .SetVSyncMonitor(vsync_monitor_)
+            .AddEventListener([ready](std::weak_ptr<AnimaXPlayer>, Event event,
+                                      const EventParamMap&) mutable {
+              if (event == Event::kFirstFrame && ready) {
+                ready->set_value();
+                ready.reset();
+              }
+            })
+            .Build();
+    ASSERT_TRUE(bound_player_->SetCompositionMode(true));
+    bound_player_->SetCompositionHost({}, [](std::function<void()> commit) {
+      commit();
+      return true;
+    });
+    bound_player_->SetAutoplay(false);
+    bound_player_->CreateSurface(
+        [this]() { return std::make_unique<LayerAnimationSurface>(frames_); });
+    InstallBoundComposition(1);
+    ASSERT_EQ(std::future_status::ready, first_frame.wait_for(kBindingTimeout));
+  }
+
+  void AdvanceVSync(int64_t timestamp_ns) {
+    controller_->ActSync([](auto&) {});
+    VSyncDispatcher::Instance().OnVSync(timestamp_ns);
+    controller_->ActSync([](auto&) {});
+    actor_->ActSync([](auto&) {});
+  }
+
+  void Animate(std::vector<LayerPropertyAnimationTrack> tracks,
+               double duration_ms) {
+    actor_->ActSync([this, &tracks, duration_ms](auto& renderer) {
+      renderer->AnimateLayerProperties(
+          tracks, duration_ms, [this](LayerPropertyAnimationResult result) {
+            results_.push_back(result);
+          });
+    });
+  }
+
+  double Property(const char* name, LayerPropertyType property) {
+    return actor_->ActSync([name, property](auto& renderer) -> double {
+      auto* layer = renderer->GetCompositionLayer()->FindByName(name);
+      if (auto override_value = layer->GetLayerAnimationValue(property)) {
+        return *override_value;
+      }
+      auto* animation = layer->GetAnimationForProperty(property);
+      if (animation->Type() == ValueType::kInteger) {
+        return static_cast<IntegerKeyframeAnimation*>(animation)
+            ->GetValue()
+            .Get();
+      }
+      return static_cast<FloatKeyframeAnimation*>(animation)->GetValue().Get();
+    });
+  }
+
+  bool IsHittable(const char* name) {
+    return actor_->ActSync([name](auto& renderer) {
+      auto* layer = renderer->GetCompositionLayer()->FindByName(name);
+      std::unordered_set<std::string> hits;
+      layer->HitTest(5, 5, hits);
+      return hits.count(name) == 1;
+    });
+  }
+
+  using Track = LayerPropertyAnimationTrack;
+  using Type = LayerPropertyType;
+  using Result = LayerPropertyAnimationResult;
+
+  std::vector<Result> Results() {
+    return controller_->ActSync([this](auto&) { return results_; });
+  }
+
+  std::shared_ptr<GPUThreadHolder> holder_;
+  std::shared_ptr<AnimaXPlayerContext> context_;
+  std::shared_ptr<VSyncMonitor> vsync_monitor_;
+  std::shared_ptr<lynx::shell::LynxActor<AnimaXMainController>> controller_;
+  std::shared_ptr<lynx::shell::LynxActor<AnimaXRenderer>> actor_;
+  std::shared_ptr<AnimaXPlayer> bound_player_;
+  LayerAnimationSurface* surface_ = nullptr;
+  std::vector<Result> results_;
+  int frames_ = 0;
+};
+
+TEST_F(AnimaXLayerAnimationTest, DrawsLatestSeekAndAtomicTracksOnOneVSync) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180},
+           Track{Type::kTransformRotationZ, {"pivot"}, 0, 60},
+           Track{Type::kTransformOpacity, {"pivot"}, 100, 40},
+           Track{Type::kVisibility, {"front"}, 1, 0, 0.5},
+           Track{Type::kVisibility, {"back"}, 0, 1, 0.5}},
+          200);
+
+  AdvanceVSync(100000000);
+  EXPECT_EQ(frames_, 2);
+  EXPECT_TRUE(IsHittable("front"));
+  EXPECT_FALSE(IsHittable("back"));
+
+  actor_->ActSync([](auto& renderer) {
+    renderer->Render(0.25);
+    renderer->Render(0.75);
+  });
+  EXPECT_EQ(frames_, 2);
+  AdvanceVSync(200000000);
+
+  EXPECT_EQ(frames_, 3);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 90);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationZ), 30);
+  EXPECT_EQ(Property("pivot", Type::kTransformOpacity), 70);
+  EXPECT_FALSE(IsHittable("front"));
+  EXPECT_TRUE(IsHittable("back"));
+  EXPECT_TRUE(Results().empty());
+  const auto wheel_x = actor_->ActSync([](auto& renderer) {
+    return renderer->GetCompositionLayer()
+        ->FindByName("wheel")
+        ->GetPositionInParent()
+        .x;
+  });
+  EXPECT_GT(wheel_x, 30);
+
+  AdvanceVSync(300000000);
+  EXPECT_EQ(frames_, 4);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 180);
+  ASSERT_EQ(Results().size(), 1u);
+  EXPECT_EQ(Results()[0], Result::kFinished);
+  AdvanceVSync(400000000);
+  EXPECT_EQ(frames_, 4);
+  actor_->ActSync([](auto& renderer) { renderer->Render(0.1); });
+  EXPECT_EQ(frames_, 5);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 180);
+}
+
+TEST_F(AnimaXLayerAnimationTest, InvalidTrackDoesNotChangeActiveAnimation) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 200);
+  AdvanceVSync(100000000);
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 42},
+           Track{Type::kVisibility, {"missing"}, 1, 0, 0.5}},
+          0);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kInvalid));
+
+  AdvanceVSync(200000000);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 90);
+  actor_->ActSync([](auto& renderer) {
+    renderer->CancelLayerPropertyAnimation();
+    renderer->CancelLayerPropertyAnimation();
+  });
+  AdvanceVSync(300000000);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 90);
+  EXPECT_EQ(frames_, 3);
+  EXPECT_THAT(Results(),
+              testing::ElementsAre(Result::kInvalid, Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, ResolvesSharedMatteOncePerTrack) {
+  constexpr char composition[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[
+      {"ind":1,"ty":1,"nm":"shared-matte","sw":16,"sh":16,"sc":"#ffffff",
+       "ip":0,"op":60,"st":0,"ks":{}},
+      {"ind":2,"ty":1,"nm":"card-one","tt":1,"tp":1,"sw":16,"sh":16,"sc":"#ff0000",
+       "ip":0,"op":60,"st":0,"ks":{}},
+      {"ind":3,"ty":1,"nm":"card-two","tt":1,"tp":1,"sw":16,"sh":16,"sc":"#0000ff",
+       "ip":0,"op":60,"st":0,"ks":{}}
+    ]
+  })";
+  actor_->ActSync([&](auto& renderer) {
+    renderer->UpdateComposition(
+        1, CompositionParser::Parse(composition, std::strlen(composition), 1.0f,
+                                    true));
+    renderer->Render(0);
+  });
+  const Track track{Type::kTransformOpacity, {"shared-matte"}, 100, 50};
+  Animate({track, track}, 0);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kInvalid));
+
+  Animate({track}, 0);
+  AdvanceVSync(100000000);
+  EXPECT_THAT(Results(),
+              testing::ElementsAre(Result::kInvalid, Result::kFinished));
+}
+
+class FixedLayerValueCallback : public AnimaXValueCallback {
+ public:
+  explicit FixedLayerValueCallback(std::unique_ptr<Value> value)
+      : value_(std::move(value)) {}
+
+  std::unique_ptr<Value> GetValue(const Value*,
+                                  const AnimaXFrameInfo&) override {
+    return value_->Copy();
+  }
+
+ private:
+  std::unique_ptr<Value> value_;
+};
+
+TEST_F(AnimaXLayerAnimationTest, LegacyHiddenPrecompCanReceiveHits) {
+  constexpr char composition[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "assets":[{"id":"card","layers":[
+      {"ind":1,"ty":1,"nm":"card-button","sw":16,"sh":16,"sc":"#ff0000",
+       "ip":0,"op":60,"st":0,"ks":{}}
+    ]}],
+    "layers":[{"ind":1,"ty":0,"nm":"card-group","refId":"card","hd":true,
+               "w":64,"h":64,"ip":0,"op":60,"st":0,"ks":{}}]
+  })";
+  const auto hit_count = actor_->ActSync([&composition](auto& renderer) {
+    renderer->UpdateComposition(
+        1, CompositionParser::Parse(composition, std::strlen(composition), 1.0f,
+                                    true));
+    renderer->Render(0);
+    std::unordered_set<std::string> hits;
+    renderer->GetCompositionLayer()->HitTest(5, 5, hits);
+    return hits.count("card-button");
+  });
+  EXPECT_EQ(hit_count, 1u);
+}
+
+TEST_F(AnimaXLayerAnimationTest, InvisiblePrecompCannotReceiveHits) {
+  const auto hit_button = [this] {
+    return actor_->ActSync([](auto& renderer) {
+      std::unordered_set<std::string> hits;
+      renderer->GetCompositionLayer()->HitTest(5, 5, hits);
+      return hits.count("card-button");
+    });
+  };
+  ASSERT_EQ(hit_button(), 1u);
+
+  Animate({Track{Type::kVisibility, {"card-group"}, 1, 0, 0.5}}, 200);
+  AdvanceVSync(100000000);
+  EXPECT_EQ(hit_button(), 1u);
+  AdvanceVSync(200000000);
+  EXPECT_EQ(hit_button(), 0u);
+  AdvanceVSync(300000000);
+  EXPECT_EQ(hit_button(), 0u);
+
+  Animate({Track{Type::kVisibility, {"card-group"}, 0, 1, 0.5}}, 0);
+  AdvanceVSync(400000000);
+  EXPECT_EQ(hit_button(), 1u);
+}
+
+TEST_F(AnimaXLayerAnimationTest, NewValueCallbackReplacesHeldLayerValue) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 90},
+           Track{Type::kTransformOpacity, {"pivot"}, 100, 30}},
+          0);
+  AdvanceVSync(100000000);
+  ASSERT_THAT(Results(), testing::ElementsAre(Result::kFinished));
+
+  const auto set_callback = [this](Type property,
+                                   std::unique_ptr<Value> value) {
+    actor_->ActSync([property, &value](auto& renderer) {
+      auto key_path =
+          std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"});
+      std::shared_ptr<AnimaXValueCallback> callback;
+      if (value) {
+        callback = std::make_shared<FixedLayerValueCallback>(std::move(value));
+      }
+      renderer->AddLayerPropertyCallback(LayerCallbackRequest::Make(
+          property, std::move(key_path), std::move(callback),
+          [](const PropertyUpdateResponse& response) {
+            EXPECT_EQ(response.GetErrorType(), PropertyUpdateResult::kSuccess);
+          }));
+      renderer->Render(0.25);
+    });
+  };
+
+  set_callback(Type::kTransformRotationY, nullptr);
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 90);
+
+  set_callback(Type::kTransformRotationY, std::make_unique<Float>(15));
+  EXPECT_EQ(Property("pivot", Type::kTransformRotationY), 15);
+  EXPECT_EQ(Property("pivot", Type::kTransformOpacity), 30);
+
+  set_callback(Type::kTransformOpacity, std::make_unique<Integer>(70));
+  EXPECT_EQ(Property("pivot", Type::kTransformOpacity), 70);
+}
+
+class DrawFrameValueCallback : public AnimaXValueCallback {
+ public:
+  explicit DrawFrameValueCallback(std::function<void()> callback)
+      : callback_(std::move(callback)) {}
+
+  std::unique_ptr<Value> GetValue(const Value*,
+                                  const AnimaXFrameInfo&) override {
+    if (auto callback = std::move(callback_)) {
+      callback();
+    }
+    return nullptr;
+  }
+
+ private:
+  std::function<void()> callback_;
+};
+
+TEST_F(AnimaXLayerAnimationTest, DrawCallbackCanCancelTheCurrentAnimation) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 200);
+  actor_->ActSync([](auto& renderer) {
+    auto* front = renderer->GetCompositionLayer()->FindByName("front");
+    ASSERT_NE(front, nullptr);
+    auto* opacity = front->GetAnimationForProperty(Type::kTransformOpacity);
+    ASSERT_NE(opacity, nullptr);
+    opacity->SetValueCallback(std::make_shared<DrawFrameValueCallback>(
+        [&renderer] { renderer->CancelLayerPropertyAnimation(); }));
+  });
+
+  AdvanceVSync(100000000);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  const int frames_after_cancel = frames_;
+  AdvanceVSync(200000000);
+  EXPECT_EQ(frames_, frames_after_cancel);
+}
+
+TEST_F(AnimaXLayerAnimationTest, PlayerOrdersPropertyCommandsFromDrawCallback) {
+  ASSERT_NO_FATAL_FAILURE(StartBoundPlayer());
+  auto queued = std::make_shared<std::promise<void>>();
+  auto commands_queued = queued->get_future();
+  auto completion = std::make_shared<std::promise<Result>>();
+  auto result = completion->get_future();
+  auto callback = std::make_shared<DrawFrameValueCallback>(
+      [weak_player = bound_player_->weak_from_this(), queued, completion] {
+        auto player = weak_player.lock();
+        ASSERT_TRUE(player);
+        player->AnimateLayerProperties(
+            {Track{Type::kTransformRotationY, {"pivot"}, 0, 180},
+             Track{Type::kTransformOpacity, {"pivot"}, 100, 0}},
+            0, [completion](Result result) { completion->set_value(result); });
+        player->UpdateLayerProperty(LayerStaticRequest::Make(
+            Type::kTransformOpacity,
+            std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"}),
+            std::make_unique<AnimaXValueParam>(70.0), {}));
+        player->AddLayerPropertyCallback(LayerCallbackRequest::Make(
+            Type::kTransformRotationY,
+            std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"}),
+            std::make_shared<FixedLayerValueCallback>(
+                std::make_unique<Float>(15)),
+            {}));
+        queued->set_value();
+      });
+  bound_player_->AddLayerPropertyCallback(LayerCallbackRequest::Make(
+      Type::kTransformOpacity,
+      std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"front"}),
+      std::move(callback), {}));
+  bound_player_->SetProgress(0.25);
+  ASSERT_EQ(std::future_status::ready,
+            commands_queued.wait_for(kBindingTimeout));
+  ASSERT_TRUE(WaitForRenderer(*bound_player_));
+
+  AdvanceVSync(100000000);
+  ASSERT_EQ(std::future_status::ready, result.wait_for(kBindingTimeout));
+  EXPECT_EQ(Result::kCancelled, result.get());
+}
+
+TEST_F(AnimaXLayerAnimationTest,
+       CancelDrawsPendingSeekWithoutChangingFlipPose) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 200);
+  AdvanceVSync(100000000);
+  AdvanceVSync(150000000);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 45);
+  actor_->ActSync([](auto& renderer) {
+    renderer->Render(0.75);
+    renderer->CancelLayerPropertyAnimation();
+  });
+
+  const auto wheel_x = actor_->ActSync([](auto& renderer) {
+    return renderer->GetCompositionLayer()
+        ->FindByName("wheel")
+        ->GetPositionInParent()
+        .x;
+  });
+  EXPECT_GT(wheel_x, 30);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 45);
+  EXPECT_EQ(frames_, 4);
+  AdvanceVSync(200000000);
+  EXPECT_EQ(frames_, 4);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, BackgroundCancelsAndRestoresBothFaces) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180},
+           Track{Type::kVisibility, {"front"}, 1, 0, 0.5},
+           Track{Type::kVisibility, {"back"}, 0, 1, 0.5}},
+          200);
+  AdvanceVSync(100000000);
+  AdvanceVSync(200000000);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 90);
+  EXPECT_TRUE(IsHittable("back"));
+  actor_->ActSync([](auto& renderer) { renderer->SetInBackground(true); });
+
+  EXPECT_EQ(frames_, 3);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  actor_->ActSync([](auto& renderer) { renderer->SetInBackground(false); });
+  AdvanceVSync(300000000);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 0);
+  EXPECT_TRUE(IsHittable("front"));
+  EXPECT_FALSE(IsHittable("back"));
+  EXPECT_EQ(frames_, 4);
+}
+
+TEST_F(AnimaXLayerAnimationTest, BackgroundRestoresImplicitFullOpacity) {
+  // The card group has no opacity keyframes.
+  Animate({Track{Type::kTransformOpacity, {"card-group"}, 100, 0}}, 200);
+  AdvanceVSync(100000000);
+  AdvanceVSync(200000000);
+  ASSERT_DOUBLE_EQ(Property("card-group", Type::kTransformOpacity), 50);
+
+  actor_->ActSync([](auto& renderer) {
+    renderer->SetInBackground(true);
+    renderer->SetInBackground(false);
+  });
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  EXPECT_DOUBLE_EQ(Property("card-group", Type::kTransformOpacity), 100);
+}
+
+TEST_F(AnimaXLayerAnimationTest, SurfaceLossRestoresPreviousCompletedPose) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 0);
+  AdvanceVSync(100000000);
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 180, 0}}, 200);
+  AdvanceVSync(200000000);
+  AdvanceVSync(250000000);
+  ASSERT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 135);
+  const int frames_before_recreation = frames_;
+  actor_->ActSync([this](auto& renderer) {
+    renderer->MarkPlatformSurfaceAsInvalid(true);
+    renderer->CreateSurface([this, &renderer] {
+      auto surface = std::make_unique<LayerAnimationSurface>(frames_);
+      renderer->MarkPlatformSurfaceAsInvalid(false);
+      return surface;
+    });
+  });
+  EXPECT_EQ(frames_, frames_before_recreation + 1);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 180);
+  EXPECT_THAT(Results(),
+              testing::ElementsAre(Result::kFinished, Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, InterruptedAnimationKeepsNewPropertyValues) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 90},
+           Track{Type::kTransformOpacity, {"pivot"}, 100, 30}},
+          0);
+  AdvanceVSync(100000000);
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 90, 180},
+           Track{Type::kTransformOpacity, {"pivot"}, 30, 0},
+           Track{Type::kVisibility, {"back"}, 0, 1, 0.5}},
+          200);
+  AdvanceVSync(200000000);
+  AdvanceVSync(250000000);
+
+  actor_->ActSync([](auto& renderer) {
+    renderer->AddLayerPropertyCallback(LayerCallbackRequest::Make(
+        Type::kTransformRotationY,
+        std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"}),
+        std::make_shared<FixedLayerValueCallback>(std::make_unique<Float>(15)),
+        [](const PropertyUpdateResponse& response) {
+          EXPECT_EQ(response.GetErrorType(), PropertyUpdateResult::kSuccess);
+        }));
+    renderer->UpdateLayerProperty(LayerStaticRequest::Make(
+        Type::kTransformOpacity,
+        std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"}),
+        std::make_unique<AnimaXValueParam>(70.0),
+        [](const PropertyUpdateResponse& response) {
+          EXPECT_EQ(response.GetErrorType(), PropertyUpdateResult::kSuccess);
+        }));
+  });
+
+  AdvanceVSync(300000000);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 15);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformOpacity), 70);
+  EXPECT_TRUE(IsHittable("back"));
+
+  actor_->ActSync([](auto& renderer) {
+    renderer->MarkPlatformSurfaceAsInvalid(true);
+    renderer->MarkPlatformSurfaceAsInvalid(false);
+  });
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 15);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformOpacity), 70);
+  EXPECT_FALSE(IsHittable("back"));
+  EXPECT_THAT(Results(),
+              testing::ElementsAre(Result::kFinished, Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, DestroyReportsCancellationOnlyOnce) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 200);
+  AdvanceVSync(100000000);
+  actor_->ActSync([](auto& renderer) {
+    renderer->MarkDestroyed();
+    renderer->Destroy();
+  });
+  const int frames_after_destroy = frames_;
+  AdvanceVSync(200000000);
+  EXPECT_EQ(frames_, frames_after_destroy);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, UnsupportedCallbackDoesNotDetachVisibility) {
+  Animate({Track{Type::kVisibility, {"back"}, 0, 1, 0.5}}, 200);
+  AdvanceVSync(100000000);
+  AdvanceVSync(210000000);
+  ASSERT_TRUE(IsHittable("back"));
+
+  actor_->ActSync([](auto& renderer) {
+    renderer->AddLayerPropertyCallback(LayerCallbackRequest::Make(
+        Type::kVisibility,
+        std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"back"}),
+        std::make_shared<FixedLayerValueCallback>(std::make_unique<Integer>(0)),
+        [](const PropertyUpdateResponse& response) {
+          EXPECT_TRUE(response.IsSuccess());
+        }));
+    renderer->MarkPlatformSurfaceAsInvalid(true);
+    renderer->MarkPlatformSurfaceAsInvalid(false);
+  });
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  EXPECT_FALSE(IsHittable("back"));
+}
+
+TEST_F(AnimaXLayerAnimationTest, ClearingMissing2DRotationKeeps3DAnimation) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 100);
+  AdvanceVSync(100000000);
+  actor_->ActSync([](auto& renderer) {
+    renderer->AddLayerPropertyCallback(LayerCallbackRequest::Make(
+        Type::kTransformRotation,
+        std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"}),
+        nullptr, [](const PropertyUpdateResponse& response) {
+          EXPECT_TRUE(response.IsSuccess());
+        }));
+  });
+  AdvanceVSync(200000000);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 180);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kFinished));
+}
+
+TEST_F(AnimaXLayerAnimationTest, LastTargetTakeoverDrawsOnceAndCancels) {
+  Animate({Track{Type::kTransformOpacity, {"pivot"}, 100, 0}}, 1000);
+  AdvanceVSync(100000000);
+  actor_->ActSync([](auto& renderer) {
+    renderer->Render(0.75);
+    renderer->UpdateLayerProperty(LayerStaticRequest::Make(
+        Type::kTransformOpacity,
+        std::make_unique<AnimaXKeyPath>(std::vector<std::string>{"pivot"}),
+        std::make_unique<AnimaXValueParam>(70.0),
+        [](const PropertyUpdateResponse& response) {
+          EXPECT_TRUE(response.IsSuccess());
+        }));
+  });
+  const int frames_before_takeover = frames_;
+  AdvanceVSync(200000000);
+  EXPECT_EQ(frames_, frames_before_takeover + 1);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformOpacity), 70);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  AdvanceVSync(300000000);
+  EXPECT_EQ(frames_, frames_before_takeover + 1);
+}
+
+TEST_F(AnimaXLayerAnimationTest, LastFrameTakeoverReportsCancellation) {
+  Animate({Track{Type::kTransformOpacity, {"pivot"}, 100, 0}}, 100);
+  AdvanceVSync(100000000);
+  actor_->ActSync([](auto& renderer) {
+    auto* front = renderer->GetCompositionLayer()->FindByName("front");
+    ASSERT_NE(front, nullptr);
+    auto* opacity = front->GetAnimationForProperty(Type::kTransformOpacity);
+    opacity->SetValueCallback(
+        std::make_shared<DrawFrameValueCallback>([&renderer] {
+          renderer->UpdateLayerProperty(LayerStaticRequest::Make(
+              Type::kTransformOpacity,
+              std::make_unique<AnimaXKeyPath>(
+                  std::vector<std::string>{"pivot"}),
+              std::make_unique<AnimaXValueParam>(70.0), {}));
+        }));
+  });
+  AdvanceVSync(200000000);
+  EXPECT_TRUE(Results().empty());
+  AdvanceVSync(300000000);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformOpacity), 70);
+}
+
+TEST_F(AnimaXLayerAnimationTest, SurfaceReplacementCompletesBeforeCallback) {
+  actor_->ActSync([this](auto& renderer) {
+    renderer->AnimateLayerProperties(
+        {Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 200,
+        [this](Result result) {
+          EXPECT_TRUE(GetAnimaXMainThread()->RunsTasksOnCurrentThread());
+          results_.push_back(result);
+          actor_->Act([](auto& renderer) {
+            EXPECT_DOUBLE_EQ(renderer->GetWidth(), 777);
+            renderer->MarkDestroyed();
+            renderer->Destroy();
+          });
+        });
+  });
+  AdvanceVSync(100000000);
+  actor_->ActSync([this](auto& renderer) {
+    renderer->CreateSurface([this]() -> std::unique_ptr<AnimaXSurface> {
+      EXPECT_TRUE(Results().empty());
+      return std::make_unique<MockAnimaXSurface>(777, 888);
+    });
+  });
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  actor_->ActSync([](auto& renderer) {
+    EXPECT_EQ(renderer->GetCompositionLayer(), nullptr);
+  });
+}
+
+TEST_F(AnimaXLayerAnimationTest, Rejects2DRotationThatWouldMaskAxisRotation) {
+  constexpr char composition[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[{"ind":1,"ty":1,"nm":"solid","sw":16,"sh":16,
+               "sc":"#ff0000","ip":0,"op":60,"st":0,
+               "ks":{"rz":{"a":0,"k":37}}}]
+  })";
+  actor_->ActSync([&composition](auto& renderer) {
+    renderer->UpdateComposition(
+        1, CompositionParser::Parse(composition, std::strlen(composition), 1.0f,
+                                    true));
+    renderer->Render(0);
+  });
+  auto width = [this] {
+    return actor_->ActSync([](auto& renderer) {
+      RectF bounds;
+      renderer->GetCompositionLayer()->FindByName("solid")->GetBoundsInSpace(
+          LayerBoundsSpace::kParent, bounds);
+      return bounds.GetWidth();
+    });
+  };
+  const float original_width = width();
+  EXPECT_GT(original_width, 20.0f);
+  Animate({Track{Type::kTransformRotation, {"solid"}, 10, 80}}, 200);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kInvalid));
+  AdvanceVSync(100000000);
+  EXPECT_FLOAT_EQ(width(), original_width);
+}
+
+TEST_F(AnimaXLayerAnimationTest, RotationMovesDrawnChild) {
+  constexpr char composition[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[
+      {"ind":1,"ty":3,"nm":"pivot","ip":0,"op":60,"st":0,
+       "ks":{"p":{"a":0,"k":[32,32,0]},"r":{"a":0,"k":0}}},
+      {"ind":2,"parent":1,"ty":1,"nm":"child","sw":12,"sh":6,
+       "sc":"#ff0000","ip":0,"op":60,"st":0,"ks":{}}]
+  })";
+  actor_->ActSync([this, &composition](auto& renderer) {
+    renderer->UpdateComposition(
+        1, CompositionParser::Parse(composition, std::strlen(composition), 1.0f,
+                                    true));
+    renderer->Render(0);
+    EXPECT_EQ(ColorGetR(surface_->GetPixel(40, 34)), 255);
+    EXPECT_EQ(ColorGetA(surface_->GetPixel(29, 40)), 0);
+  });
+  Animate({Track{Type::kTransformRotation, {"pivot"}, 0, 90}}, 100);
+  AdvanceVSync(100000000);
+  AdvanceVSync(200000000);
+  actor_->ActSync(
+      [this](auto&) { EXPECT_EQ(ColorGetR(surface_->GetPixel(29, 40)), 255); });
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kFinished));
+}
+
+TEST_F(AnimaXLayerAnimationTest,
+       ResizeAndOneMissingCanvasKeepAnimationPlaying) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180},
+           Track{Type::kVisibility, {"back"}, 0, 1, 0.5}},
+          300);
+  AdvanceVSync(100000000);
+  AdvanceVSync(350000000);
+  ASSERT_TRUE(IsHittable("back"));
+  const int frames_before_loss = frames_;
+
+  actor_->ActSync([this](auto& renderer) {
+    renderer->UpdateSurface([this](std::unique_ptr<AnimaXSurface> old_surface) {
+      EXPECT_EQ(old_surface.get(), surface_);
+      surface_->Resize(128, 64);
+      surface_->has_canvas = false;
+      return old_surface;
+    });
+    EXPECT_EQ(renderer->GetWidth(), 128);
+  });
+  AdvanceVSync(400000000);
+  EXPECT_TRUE(Results().empty());
+  EXPECT_TRUE(IsHittable("back"));
+  EXPECT_EQ(frames_, frames_before_loss);
+
+  actor_->ActSync([this](auto&) { surface_->has_canvas = true; });
+  AdvanceVSync(450000000);
+  EXPECT_TRUE(IsHittable("back"));
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 180);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kFinished));
+  EXPECT_EQ(frames_, frames_before_loss + 1);
+  AdvanceVSync(500000000);
+  EXPECT_EQ(frames_, frames_before_loss + 1);
+}
+
+TEST_F(AnimaXLayerAnimationTest,
+       PendingLayerDrawStopsRetryingUntilSurfaceReady) {
+  Animate({Track{Type::kVisibility, {"back"}, 0, 1, 0.5}}, 400);
+  AdvanceVSync(100000000);
+  AdvanceVSync(350000000);
+  ASSERT_TRUE(IsHittable("back"));
+  const int frames_before_loss = frames_;
+
+  actor_->ActSync([this](auto&) { surface_->has_canvas = false; });
+  AdvanceVSync(400000000);
+  AdvanceVSync(450000000);
+  EXPECT_TRUE(Results().empty());
+  AdvanceVSync(500000000);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  const auto canvas_requests = [this] {
+    return actor_->ActSync([this](auto&) { return surface_->canvas_requests; });
+  };
+  const int requests_before_retries = canvas_requests();
+  for (int64_t tick = 550000000; tick <= 700000000; tick += 50000000) {
+    AdvanceVSync(tick);
+  }
+  EXPECT_EQ(canvas_requests(), requests_before_retries + 2);
+  EXPECT_EQ(frames_, frames_before_loss);
+
+  actor_->ActSync([this](auto& renderer) {
+    surface_->has_canvas = true;
+    renderer->MarkPlatformSurfaceAsInvalid(false);
+  });
+  EXPECT_EQ(frames_, frames_before_loss + 1);
+  EXPECT_FALSE(IsHittable("back"));
+  AdvanceVSync(750000000);
+  EXPECT_EQ(frames_, frames_before_loss + 1);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, SurfaceRebuildRetriesPendingLayerDraw) {
+  Animate({Track{Type::kVisibility, {"back"}, 0, 1, 0.5}}, 400);
+  AdvanceVSync(100000000);
+  AdvanceVSync(350000000);
+  ASSERT_TRUE(IsHittable("back"));
+  actor_->ActSync(
+      [](auto& renderer) { renderer->MarkPlatformSurfaceAsInvalid(true); });
+  AdvanceVSync(400000000);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+
+  const int frames_before_rebuild = frames_;
+  actor_->ActSync([this](auto& renderer) {
+    renderer->CreateSurface([this, &renderer] {
+      renderer->MarkPlatformSurfaceAsInvalid(false);
+      auto replacement = std::make_unique<LayerAnimationSurface>(frames_);
+      replacement->has_canvas = false;
+      surface_ = replacement.get();
+      return replacement;
+    });
+  });
+  AdvanceVSync(450000000);
+  EXPECT_EQ(frames_, frames_before_rebuild);
+
+  actor_->ActSync([this](auto&) { surface_->has_canvas = true; });
+  AdvanceVSync(500000000);
+  EXPECT_EQ(frames_, frames_before_rebuild + 1);
+  EXPECT_FALSE(IsHittable("back"));
+  AdvanceVSync(550000000);
+  EXPECT_EQ(frames_, frames_before_rebuild + 1);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+}
+
+TEST_F(AnimaXLayerAnimationTest, HiddenSeekStillDrawsOnValidSurface) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 400);
+  AdvanceVSync(100000000);
+  const int frames_before_seek = frames_;
+  actor_->ActSync([](auto& renderer) {
+    renderer->SetLayerPropertyAnimationVisibility(VisibilityState::kVisible,
+                                                  false);
+    renderer->Render(0.75);
+  });
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  EXPECT_EQ(frames_, frames_before_seek + 1);
+  actor_->ActSync([](auto& renderer) {
+    renderer->SetLayerPropertyAnimationVisibility(VisibilityState::kVisible,
+                                                  true);
+  });
+  EXPECT_EQ(frames_, frames_before_seek + 1);
+}
+
+TEST_F(AnimaXLayerAnimationTest, ReplacementAndSourceChangeCancelEachBatch) {
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 200);
+  AdvanceVSync(100000000);
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 30, 60}}, 200);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
+  AdvanceVSync(200000000);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 30);
+
+  actor_->ActSync([](auto& renderer) {
+    renderer->UpdateComposition(
+        1, CompositionParser::Parse(kLayerAnimationComposition,
+                                    std::strlen(kLayerAnimationComposition),
+                                    1.0f, true));
+    renderer->Render(0);
+  });
+  EXPECT_THAT(Results(),
+              testing::ElementsAre(Result::kCancelled, Result::kCancelled));
+  const int frames_after_source_change = frames_;
+  AdvanceVSync(300000000);
+  EXPECT_EQ(frames_, frames_after_source_change);
+  EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 0);
+}
+
+TEST_F(AnimaXLayerAnimationTest, RejectedSourceClearsPreviousLayers) {
+  constexpr char video_composition[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,"layers":[],
+    "videos":[{"id":"video","p":"card.mp4","w":64,"h":64}]
+  })";
+  actor_->ActSync([&](auto& renderer) {
+    auto model = CompositionParser::Parse(
+        video_composition, std::strlen(video_composition), 1.0f, true);
+    ASSERT_TRUE(model);
+    ASSERT_FALSE(model->GetVideos().empty());
+    renderer->UpdateComposition(1, std::move(model));
+    ASSERT_EQ(renderer->GetCompositionLayer(), nullptr);
+    renderer->Render(0.5);
+  });
+  ASSERT_FALSE(HasFatalFailure());
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 0);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kInvalid));
+  EXPECT_EQ(frames_, 1);
+}
+
+TEST_F(AnimaXLayerAnimationTest, SharedMonitorStartsBothPlayers) {
+  ASSERT_NO_FATAL_FAILURE(StartBoundPlayer());
+  Animate({Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 0);
+  controller_->ActSync([](auto&) {});
+  auto completion = std::make_shared<std::promise<Result>>();
+  auto result = completion->get_future();
+  bound_player_->AnimateLayerProperties(
+      {Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 0,
+      [completion](Result result) { completion->set_value(result); });
+  ASSERT_TRUE(WaitForRenderer(*bound_player_));
+
+  AdvanceVSync(100000000);
+  EXPECT_THAT(Results(), testing::ElementsAre(Result::kFinished));
+  ASSERT_EQ(std::future_status::ready, result.wait_for(kBindingTimeout));
+  EXPECT_EQ(Result::kFinished, result.get());
+}
+
+TEST_F(AnimaXLayerAnimationTest, BoundCompositionReplacementCancelsAnimation) {
+  ASSERT_NO_FATAL_FAILURE(StartBoundPlayer());
+  auto completion = std::make_shared<std::promise<Result>>();
+  auto result = completion->get_future();
+  bound_player_->AnimateLayerProperties(
+      {Track{Type::kTransformRotationY, {"pivot"}, 0, 180}}, 400,
+      [completion](Result result) { completion->set_value(result); });
+  InstallBoundComposition(2);
+
+  ASSERT_EQ(std::future_status::ready, result.wait_for(kBindingTimeout));
+  EXPECT_EQ(Result::kCancelled, result.get());
+  EXPECT_TRUE(bound_player_->IsCurrentInstallation(2));
+}
+
+}  // namespace

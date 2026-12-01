@@ -33,11 +33,13 @@ ValueAnimator::ValueAnimator(std::shared_ptr<VSyncMonitor> vsync_monitor,
       listener_(std::move(listener)) {}
 
 void ValueAnimator::SetupOnFrame() {
-  // The monitor coalesces requests and may already hold another player's
-  // callback. It does not report whether this request was accepted.
-  vsync_monitor_->AsyncRequestVSync(
+  if (frame_request_pending_) {
+    return;
+  }
+  frame_request_pending_ = vsync_monitor_->RequestPlayerVSync(
       [weak_value_animator = weak_from_this()](int64_t frame_start) {
         if (auto animator = weak_value_animator.lock()) {
+          animator->frame_request_pending_ = false;
           animator->OnVSync(frame_start);
         }
       });

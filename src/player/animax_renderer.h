@@ -10,9 +10,11 @@
 #include <string>
 
 #include "base/include/lynx_actor.h"
+#include "include/base/visibility_state.h"
 #include "include/player/animax_fit_position.h"
 #include "include/player/animax_surface.h"
 #include "include/player/composition_binding.h"
+#include "include/property/layer_property_animation.h"
 #include "src/base/monitor/metrics_data_source.h"
 #include "src/base/monitor/timestamp_recorder.h"
 #include "src/model/rect_model.h"
@@ -27,6 +29,7 @@ class AnimaXMainController;
 class AnimaXPlaybackEventHandler;
 class CompositionModel;
 class CompositionLayer;
+class KeyPathElement;
 class LayerModel;
 class Matrix;
 enum class LayerQueryType;
@@ -64,6 +67,11 @@ class AnimaXRenderer : public MetricsDataSource {
 
   // Rendering operation
   void Render(double progress);
+  void AnimateLayerProperties(
+      const std::vector<LayerPropertyAnimationTrack>& tracks,
+      double duration_ms, LayerPropertyAnimationCallback completion);
+  void CancelLayerPropertyAnimation();
+  void SetLayerPropertyAnimationVisibility(VisibilityState state, bool visible);
   void SetInBackground(bool is_in_background);
 
   // Tap event handler
@@ -91,6 +99,8 @@ class AnimaXRenderer : public MetricsDataSource {
   void UpdateLayerProperty(std::unique_ptr<LayerStaticRequest> request);
   void SetResourceProperty(std::unique_ptr<ResourceUpdateRequest> request);
   void AddLayerPropertyCallback(std::unique_ptr<LayerCallbackRequest> request);
+  void RemoveLayerAnimationTarget(const KeyPathElement* element,
+                                  LayerPropertyType property);
 
   // FPS event handling
   void SetFpsEventInterval(long interval);
@@ -110,6 +120,23 @@ class AnimaXRenderer : public MetricsDataSource {
   void OnRerender();
 
  private:
+  struct LayerPropertyAnimation;
+  static constexpr int kPendingLayerFrameRetryCount = 2;
+
+  bool CanRender() const;
+  bool CanRenderLayerAnimation() const;
+  bool DrawFrame(double progress, std::optional<double> property_progress);
+  void RequestLayerPropertyFrame(
+      int redraw_attempts = kPendingLayerFrameRetryCount);
+  void RenderLayerPropertyFrame(uint64_t generation, int64_t timestamp_ns,
+                                int redraw_attempts);
+  LayerPropertyAnimationCallback TakeLayerPropertyAnimationCallback();
+  LayerPropertyAnimationCallback TakeInterruptedLayerPropertyAnimation();
+  void FinishLayerPropertyAnimation(LayerPropertyAnimationResult result);
+  void InterruptLayerPropertyAnimation();
+  void DrawPendingLayerState(
+      int redraw_attempts = 1 + kPendingLayerFrameRetryCount);
+
   std::unique_ptr<AnimaXSurface> ReleaseSurface();
   void UpdateSurfaceInternal(std::unique_ptr<AnimaXSurface> surface);
   void UpdateEstimatedMemoryUsage();
@@ -158,6 +185,11 @@ class AnimaXRenderer : public MetricsDataSource {
   std::atomic<bool> is_destroyed_ = false;
   std::atomic<bool> is_in_background_ = false;
 
+  double latest_progress_ = 0;
+  bool has_pending_layer_frame_ = false;
+  uint8_t layer_animation_hidden_flags_ = 0;
+  uint64_t next_layer_animation_generation_ = 0;
+  std::unique_ptr<LayerPropertyAnimation> layer_animation_;
   std::unique_ptr<AnimaXPropertyUpdater> property_updater_;
   PeriodicalTimestampRecorder gpu_thread_recorder_;
 

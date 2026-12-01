@@ -813,6 +813,9 @@ void AnimaXPlayer::OnShow(VisibilityState state) {
                                     << ", this: " << this);
   controller_actor_->Act(
       [state](auto& controller) { controller->OnShow(state); });
+  renderer_actor_->ActAsync([state](auto& renderer) {
+    renderer->SetLayerPropertyAnimationVisibility(state, true);
+  });
 }
 
 void AnimaXPlayer::OnHide(VisibilityState state) {
@@ -820,6 +823,9 @@ void AnimaXPlayer::OnHide(VisibilityState state) {
                                     << ", this: " << this);
   controller_actor_->Act(
       [state](auto& controller) { controller->OnHide(state); });
+  renderer_actor_->ActAsync([state](auto& renderer) {
+    renderer->SetLayerPropertyAnimationVisibility(state, false);
+  });
 }
 
 void AnimaXPlayer::OnProgress(double progress, double current_frame) {
@@ -888,9 +894,28 @@ void AnimaXPlayer::GetKeysForKeyPath(std::unique_ptr<AnimaXKeyPath> key_path,
 
 void AnimaXPlayer::UpdateLayerProperty(
     std::unique_ptr<LayerStaticRequest> request) {
-  renderer_actor_->Act([request = std::move(request)](auto& renderer) mutable {
-    renderer->UpdateLayerProperty(std::move(request));
-  });
+  // Queue property commands together, including calls from a draw callback.
+  renderer_actor_->ActAsync(
+      [request = std::move(request)](auto& renderer) mutable {
+        renderer->UpdateLayerProperty(std::move(request));
+      });
+}
+
+void AnimaXPlayer::AnimateLayerProperties(
+    std::vector<LayerPropertyAnimationTrack> tracks, double duration_ms,
+    LayerPropertyAnimationCallback completion) {
+  // A value callback can invoke this API while DrawFrame is on the GPU stack.
+  renderer_actor_->ActAsync(
+      [tracks = std::move(tracks), duration_ms,
+       completion = std::move(completion)](auto& renderer) mutable {
+        renderer->AnimateLayerProperties(tracks, duration_ms,
+                                         std::move(completion));
+      });
+}
+
+void AnimaXPlayer::CancelLayerPropertyAnimation() {
+  renderer_actor_->ActAsync(
+      [](auto& renderer) { renderer->CancelLayerPropertyAnimation(); });
 }
 
 void AnimaXPlayer::SetResourceProperty(
@@ -902,9 +927,10 @@ void AnimaXPlayer::SetResourceProperty(
 
 void AnimaXPlayer::AddLayerPropertyCallback(
     std::unique_ptr<LayerCallbackRequest> request) {
-  renderer_actor_->Act([request = std::move(request)](auto& renderer) mutable {
-    renderer->AddLayerPropertyCallback(std::move(request));
-  });
+  renderer_actor_->ActAsync(
+      [request = std::move(request)](auto& renderer) mutable {
+        renderer->AddLayerPropertyCallback(std::move(request));
+      });
 }
 
 #ifdef OS_IOS

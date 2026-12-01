@@ -27,6 +27,7 @@ animax_public_headers = [
   "property/animax_key_path.h",
   "property/animax_player_global.h",
   "property/animax_value_param.h",
+  "property/layer_property_animation.h",
   "property/property_update_request.h",
   "property/property_update_response.h",
 ]
