@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 
-#include "include/resource/uri_info.h"
+#include "include/resource/resource_task.h"
 #include "src/resource/asset/asset.h"
 #include "src/resource/composition_loader/composition_task.h"
 #include "third_party/binding/common/base.h"
@@ -116,7 +116,8 @@ class Composition : public PreloadedResource {
 
 class PreloadedImage : public PreloadedResource {
  public:
-  PreloadedImage(std::unique_ptr<Bitmap> bitmap, int64_t payload_bytes);
+  PreloadedImage(std::unique_ptr<Bitmap> bitmap, ResourceRequest request,
+                 int64_t payload_bytes);
   ~PreloadedImage() override;
 
  private:

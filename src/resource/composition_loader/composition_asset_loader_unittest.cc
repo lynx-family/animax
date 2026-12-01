@@ -117,8 +117,11 @@ TEST(CompositionAssetLoaderTest, CompositionModelAssetCheck) {
 }
 
 TEST(CompositionAssetLoaderTest, ReloadsFreshImagesWithResolvedOriginalURI) {
-  auto asset = std::make_shared<ImageAsset>(ImageAssetModel{
-      .id = "image", .file_name = "https://example.com/original/image.png"});
+  auto asset = std::make_shared<ImageAsset>(
+      ImageAssetModel{.width = 64,
+                      .height = 32,
+                      .id = "image",
+                      .file_name = "https://example.com/original/image.png"});
   auto staging = std::make_shared<CompositionModel>(1.f);
   staging->GetImages()["image"] = asset;
   auto resource_loader = std::make_shared<StrictMock<MockResourceLoader>>();
@@ -153,7 +156,11 @@ TEST(CompositionAssetLoaderTest, ReloadsFreshImagesWithResolvedOriginalURI) {
       });
   EXPECT_TRUE(called);
   EXPECT_TRUE(asset->IsLoaded());
-  EXPECT_EQ(asset->ReloadUri().uri, "https://example.com/original/image.png");
+  const auto& request = asset->ReloadRequest();
+  EXPECT_EQ("https://example.com/original/image.png", request.uri_info.uri);
+  EXPECT_EQ(64, request.width);
+  EXPECT_EQ(32, request.height);
+  EXPECT_EQ(ImageSizeMode::kDefault, request.image_size_mode);
 }
 
 TEST(CompositionAssetLoaderTest, IndividualFailureDoesNotRecordReloadSource) {
@@ -181,7 +188,7 @@ TEST(CompositionAssetLoaderTest, IndividualFailureDoesNotRecordReloadSource) {
       });
   EXPECT_TRUE(called);
   EXPECT_FALSE(asset->IsLoaded());
-  EXPECT_FALSE(asset->ReloadUri().Valid());
+  EXPECT_FALSE(asset->ReloadRequest().uri_info.Valid());
 }
 
 TEST(CompositionAssetLoaderTest, OrdinaryRetryUsesUpdatedFolderSettings) {

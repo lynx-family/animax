@@ -16,7 +16,7 @@ ImageAsset::ImageAsset(ImageAssetModel info) : model_{std::move(info)} {}
 
 void ImageAsset::SetBitmap(std::unique_ptr<Bitmap> bitmap) {
   bitmap_ = std::move(bitmap);
-  reload_uri_ = {};
+  reload_request_ = {};
 }
 
 bool ImageAsset::IsPolyfill() const { return Model().file_name == "%s"; }
@@ -41,14 +41,14 @@ Image* ImageAsset::GetImage(RealContext* real_context) {
     // file_name_ may hold large base64 data.
     // Clean up file_name_ after the bitmap is loaded.
     model_.file_name = std::string{};
-    reload_uri_ = {};
+    reload_request_ = {};
   }
 
   return image_.get();
 }
 
 void ImageAsset::ResetModel(ImageAssetModel info) {
-  reload_uri_ = {};
+  reload_request_ = {};
   model_ = std::move(info);
   bitmap_ = nullptr;
   image_ = nullptr;

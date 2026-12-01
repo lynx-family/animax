@@ -400,7 +400,9 @@ Napi::Value LoadResource(const Napi::CallbackInfo& info) {
                                    -> Napi::Value {
                   if (type == ResourceType::kImage) {
                     auto resource = std::make_unique<PreloadedImage>(
-                        std::move(response.bitmap), response.payload_bytes);
+                        std::move(response.bitmap),
+                        std::move(response.image_request),
+                        response.payload_bytes);
                     resource->SetHost(host);
                     return NapiImage::Wrap(std::move(resource), env);
                   }

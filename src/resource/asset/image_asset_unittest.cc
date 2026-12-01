@@ -50,14 +50,16 @@ TEST(ImageAssetTest, ConstructedFromAssetModel) {
   auto bitmap = Bitmap::MakeRGBA(
       0, 0, nullptr, [](auto) {}, nullptr);
   image_asset.SetBitmap(std::move(bitmap));
-  image_asset.SetReloadUri(UriInfo{.scheme = UriInfo::Scheme::kHttp,
-                                   .content_type = UriInfo::ContentType::kImage,
-                                   .uri = "https://example.com/img_0.png"});
+  image_asset.SetReloadRequest(
+      {.type = ResourceRequestType::kLoadBitmap,
+       .uri_info = {.scheme = UriInfo::Scheme::kHttp,
+                    .content_type = UriInfo::ContentType::kImage,
+                    .uri = "https://example.com/img_0.png"}});
   EXPECT_TRUE(image_asset.IsLoaded());
   auto* image = image_asset.GetImage(nullptr);
   EXPECT_NE(nullptr, image);
   EXPECT_TRUE(image_asset.Model().file_name.empty());
-  EXPECT_FALSE(image_asset.ReloadUri().Valid());
+  EXPECT_FALSE(image_asset.ReloadRequest().uri_info.Valid());
 }
 
 TEST(ImageAssetTest, PolyfillHandling) {
@@ -84,13 +86,18 @@ TEST(ImageAssetTest, ReplacingBitmapClearsPreviousRecoverySource) {
     return Bitmap::MakeRGBA(1, 1, &pixel, nullptr, nullptr);
   };
   asset.SetBitmap(make_bitmap());
-  asset.SetReloadUri(UriInfo{.scheme = UriInfo::Scheme::kHttp,
-                             .content_type = UriInfo::ContentType::kImage,
-                             .uri = "https://example.com/original.png"});
-  ASSERT_TRUE(asset.ReloadUri().Valid());
+  asset.SetReloadRequest(
+      {.type = ResourceRequestType::kLoadBitmap,
+       .uri_info = {.scheme = UriInfo::Scheme::kHttp,
+                    .content_type = UriInfo::ContentType::kImage,
+                    .uri = "https://example.com/original.png"},
+       .width = 1,
+       .height = 1,
+       .image_size_mode = ImageSizeMode::kExact});
+  ASSERT_TRUE(asset.ReloadRequest().uri_info.Valid());
 
   asset.SetBitmap(make_bitmap());
 
   EXPECT_TRUE(asset.HasBitmap());
-  EXPECT_FALSE(asset.ReloadUri().Valid());
+  EXPECT_FALSE(asset.ReloadRequest().uri_info.Valid());
 }
