@@ -16,9 +16,13 @@ import com.lynx.animax.property.AnimaXKeyPathListCallback;
 import com.lynx.animax.property.AnimaXPropertyCallback;
 import com.lynx.animax.property.AnimaXValueCallback;
 import com.lynx.animax.property.AnimaXValueParam;
+import com.lynx.animax.property.LayerPropertyAnimationCallback;
+import com.lynx.animax.property.LayerPropertyAnimationTrack;
 import com.lynx.animax.property.LayerPropertyType;
 import com.lynx.animax.property.ResourcePropertyType;
 import com.lynx.animax.util.AnimaXMetricsCallback;
+import com.lynx.animax.util.UIThreadUtils;
+import java.util.List;
 
 /**
  * Public AnimaX player's protocol
@@ -26,6 +30,24 @@ import com.lynx.animax.util.AnimaXMetricsCallback;
  * This will implemented by AnimaXPlayer (in the future)
  */
 public interface IAnimaXPlayer {
+  /**
+   * Runs all scalar tracks together independently of composition playback. A valid command replaces
+   * the previous command. An invalid command leaves it running. Completion is delivered on the UI
+   * thread after the final frame is submitted, or after cancellation or rejection.
+   * Losing visibility or replacing the surface cancels playback and restores the preceding pose.
+   * The default implementation reports INVALID to indicate unsupported animation.
+   */
+  default void animateLayerProperties(@NonNull List<LayerPropertyAnimationTrack> tracks,
+      double durationMs, @Nullable LayerPropertyAnimationCallback callback) {
+    if (callback != null) {
+      UIThreadUtils.runOnUiThread(
+          () -> callback.onComplete(LayerPropertyAnimationCallback.INVALID));
+    }
+  }
+
+  /** Cancels the active property animation, retaining its current property values. */
+  default void cancelLayerPropertyAnimation() {}
+
   // Player lifecycle
 
   /**

@@ -10,6 +10,7 @@ import androidx.annotation.RestrictTo;
 import com.lynx.animax.ability.BaseAbility;
 import com.lynx.animax.ability.Event;
 import com.lynx.animax.base.AnimaXError;
+import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.base.CleanupReference;
 import com.lynx.animax.base.VisibilityState;
 import com.lynx.animax.base.bridge.JavaOnlyMap;
@@ -26,6 +27,8 @@ import com.lynx.animax.property.AnimaXKeyPathListCallback;
 import com.lynx.animax.property.AnimaXPropertyCallback;
 import com.lynx.animax.property.AnimaXValueCallback;
 import com.lynx.animax.property.AnimaXValueParam;
+import com.lynx.animax.property.LayerPropertyAnimationCallback;
+import com.lynx.animax.property.LayerPropertyAnimationTrack;
 import com.lynx.animax.property.LayerPropertyType;
 import com.lynx.animax.property.ResourcePropertyType;
 import com.lynx.animax.service.IAnimaXMonitorService;
@@ -39,6 +42,7 @@ import com.lynx.animax.util.AnimaXLog;
 import com.lynx.animax.util.AnimaXMetricsCallback;
 import com.lynx.animax.util.DeviceUtil;
 import com.lynx.animax.util.UIThreadUtils;
+import java.util.List;
 
 public class AnimaXPlayer implements IAnimaXPlayer {
   private static final String TAG = "AnimaXPlayer";
@@ -669,6 +673,53 @@ public class AnimaXPlayer implements IAnimaXPlayer {
 
   // Dynamic resource
   @Override
+  public void animateLayerProperties(@NonNull List<LayerPropertyAnimationTrack> tracks,
+      double durationMs, @Nullable LayerPropertyAnimationCallback callback) {
+    if (!checkNativeReady() || tracks == null || tracks.isEmpty() || Double.isNaN(durationMs)
+        || Double.isInfinite(durationMs) || durationMs < 0) {
+      onLayerPropertyAnimationComplete(callback, LayerPropertyAnimationCallback.INVALID);
+      return;
+    }
+
+    int count = tracks.size();
+    int[] types = new int[count];
+    AnimaXKeyPath[] keyPaths = new AnimaXKeyPath[count];
+    double[] from = new double[count];
+    double[] to = new double[count];
+    double[] stepAt = new double[count];
+    for (int i = 0; i < count; i++) {
+      LayerPropertyAnimationTrack track = tracks.get(i);
+      if (track == null
+          || (track.getStepAt() != null
+              && (Double.isNaN(track.getStepAt()) || Double.isInfinite(track.getStepAt())))) {
+        onLayerPropertyAnimationComplete(callback, LayerPropertyAnimationCallback.INVALID);
+        return;
+      }
+      types[i] = track.getType().getValue();
+      keyPaths[i] = track.getKeyPath();
+      from[i] = track.getFrom();
+      to[i] = track.getTo();
+      stepAt[i] = track.getStepAt() == null ? Double.NaN : track.getStepAt();
+    }
+    nativeAnimateLayerProperties(mPtr, types, keyPaths, from, to, stepAt, durationMs, callback);
+  }
+
+  @Override
+  public void cancelLayerPropertyAnimation() {
+    if (checkNativeReady()) {
+      nativeCancelLayerPropertyAnimation(mPtr);
+    }
+  }
+
+  @CalledByNative
+  private static void onLayerPropertyAnimationComplete(
+      LayerPropertyAnimationCallback callback, int result) {
+    if (callback != null) {
+      UIThreadUtils.runOnUiThread(() -> callback.onComplete(result));
+    }
+  }
+
+  @Override
   public void updateLayerProperty(LayerPropertyType type, AnimaXKeyPath keyPath,
       AnimaXValueParam param, AnimaXPropertyCallback callback) {
     if (!checkNativeReady()) {
@@ -859,6 +910,12 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   private native void nativeCancel(long player);
 
   private native void nativeOnTap(long player, float x, float y);
+
+  private native void nativeAnimateLayerProperties(long player, int[] types,
+      AnimaXKeyPath[] keyPaths, double[] from, double[] to, double[] stepAt, double durationMs,
+      LayerPropertyAnimationCallback callback);
+
+  private native void nativeCancelLayerPropertyAnimation(long player);
 
   private native void nativeUpdateLayerProperty(long player, int type, AnimaXKeyPath keyPath,
       AnimaXValueParam param, AnimaXPropertyCallback callback);

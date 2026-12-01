@@ -4,12 +4,14 @@
 
 #include <android/native_window_jni.h>
 
+#include <cmath>
 #include <memory>
 
 #include "base/include/fml/synchronization/waitable_event.h"
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "include/player/animax_player.h"
 #include "include/player/animax_player_builder.h"
+#include "include/property/layer_property_animation.h"
 #include "include/property/property_update_request.h"
 #include "include/property/property_update_response.h"
 #include "platform/android/animax_android/src/main/jni/gen/AnimaXPlayer_jni.h"
@@ -712,6 +714,73 @@ static void GetMetricsAsync(JNIEnv* env, jobject jcaller, jlong player,
       };
 
   player_ptr->ExportDataFromMetricsManager(std::move(java_callback_wrapper));
+}
+
+static void AnimateLayerProperties(JNIEnv* env, jobject jcaller, jlong player,
+                                   jintArray types, jobjectArray key_paths,
+                                   jdoubleArray from, jdoubleArray to,
+                                   jdoubleArray step_at, jdouble duration_ms,
+                                   jobject callback) {
+  using lynx::animax::LayerPropertyAnimationResult;
+  auto java_callback =
+      std::make_shared<lynx::base::android::ScopedGlobalJavaRef<jobject>>(
+          env, callback);
+  auto completion = [java_callback](LayerPropertyAnimationResult result) {
+    if (java_callback->Get()) {
+      Java_AnimaXPlayer_onLayerPropertyAnimationComplete(
+          lynx::base::android::AttachCurrentThread(), java_callback->Get(),
+          static_cast<jint>(result));
+    }
+  };
+  auto player_ptr = GetAnimaXPlayerSharedPtr(player);
+  if (!player_ptr || !types || !key_paths || !from || !to || !step_at) {
+    completion(LayerPropertyAnimationResult::kInvalid);
+    return;
+  }
+
+  const auto count = env->GetArrayLength(types);
+  if (count == 0 || env->GetArrayLength(key_paths) != count ||
+      env->GetArrayLength(from) != count || env->GetArrayLength(to) != count ||
+      env->GetArrayLength(step_at) != count) {
+    completion(LayerPropertyAnimationResult::kInvalid);
+    return;
+  }
+  std::vector<jint> native_types(count);
+  std::vector<jdouble> native_from(count), native_to(count),
+      native_step_at(count);
+  env->GetIntArrayRegion(types, 0, count, native_types.data());
+  env->GetDoubleArrayRegion(from, 0, count, native_from.data());
+  env->GetDoubleArrayRegion(to, 0, count, native_to.data());
+  env->GetDoubleArrayRegion(step_at, 0, count, native_step_at.data());
+  std::vector<lynx::animax::LayerPropertyAnimationTrack> tracks;
+  tracks.reserve(count);
+  for (jsize i = 0; i < count; ++i) {
+    lynx::base::android::ScopedLocalJavaRef<jobject> key_path(
+        env, env->GetObjectArrayElement(key_paths, i));
+    if (!key_path.Get()) {
+      completion(LayerPropertyAnimationResult::kInvalid);
+      return;
+    }
+    lynx::animax::AnimaXKeyPathAndroid native_key_path(env, key_path.Get());
+    tracks.push_back({
+        static_cast<lynx::animax::LayerPropertyType>(native_types[i]),
+        native_key_path.GetKeys(),
+        native_from[i],
+        native_to[i],
+        std::isnan(native_step_at[i])
+            ? std::nullopt
+            : std::optional<double>(native_step_at[i]),
+    });
+  }
+  player_ptr->AnimateLayerProperties(std::move(tracks), duration_ms,
+                                     std::move(completion));
+}
+
+static void CancelLayerPropertyAnimation(JNIEnv* env, jobject jcaller,
+                                         jlong player) {
+  if (auto player_ptr = GetAnimaXPlayerSharedPtr(player)) {
+    player_ptr->CancelLayerPropertyAnimation();
+  }
 }
 
 static void UpdateLayerProperty(JNIEnv* env, jobject jcaller, jlong player,
