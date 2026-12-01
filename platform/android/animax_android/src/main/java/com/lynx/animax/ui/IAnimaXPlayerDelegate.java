@@ -14,10 +14,24 @@ import com.lynx.animax.property.AnimaXKeyPathListCallback;
 import com.lynx.animax.property.AnimaXPropertyCallback;
 import com.lynx.animax.property.AnimaXValueCallback;
 import com.lynx.animax.property.AnimaXValueParam;
+import com.lynx.animax.property.LayerPropertyAnimationCallback;
+import com.lynx.animax.property.LayerPropertyAnimationTrack;
 import com.lynx.animax.property.LayerPropertyType;
 import com.lynx.animax.property.ResourcePropertyType;
+import java.util.List;
 
 public interface IAnimaXPlayerDelegate {
+  /** @see IAnimaXPlayer#animateLayerProperties(List, double, LayerPropertyAnimationCallback) */
+  default void animateLayerProperties(@NonNull List<LayerPropertyAnimationTrack> tracks,
+      double durationMs, @Nullable LayerPropertyAnimationCallback callback) {
+    getPlayer().animateLayerProperties(tracks, durationMs, callback);
+  }
+
+  /** @see IAnimaXPlayer#cancelLayerPropertyAnimation() */
+  default void cancelLayerPropertyAnimation() {
+    getPlayer().cancelLayerPropertyAnimation();
+  }
+
   /**
    * Gets the underlying player instance.
    * @return The {@link IAnimaXPlayer} instance.
