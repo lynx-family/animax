@@ -6,6 +6,8 @@
 #import <AnimaX/AnimaXLoaderResponse+Internal.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
+#include <chrono>
+#include <memory>
 #include "src/resource/uri/uri_util.h"
 
 @interface loader_wrapper_ios_unittest : XCTestCase
@@ -405,24 +407,25 @@ ResourceRequest Request(UriInfo::ContentType type) {
     XCTAssertFalse(!!error);
     XCTAssertEqual(host.events.count, 0u);
   });
-  NSDictionary *first = host.requests[0].resourceLoadInfo;
-  NSDictionary *second = host.requests[1].resourceLoadInfo;
-  XCTAssertNotNil(first[@"request_id"]);
-  XCTAssertNotEqualObjects(first[@"request_id"], second[@"request_id"]);
-  host.requests[1].resourceLoadInfo[@"cache_source"] = @"in_flight";
-  AnimaXLoaderResponse *response =
-      [AnimaXLoaderResponse responseWithPayload:[@"{}" dataUsingEncoding:NSUTF8StringEncoding]];
-  [host finish:1 response:response];
-  host.requests[0].resourceLoadInfo[@"cache_source"] = @"http_cache";
-  [host finish:0 response:response];
+  NSData *payload = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+  AnimaXLoaderResponse *reused = [AnimaXLoaderResponse responseWithPayload:payload];
+  reused.cacheSource = @"network";
+  reused.requestReused = YES;
+  [host finish:1 response:reused];
+  AnimaXLoaderResponse *cached = [AnimaXLoaderResponse responseWithPayload:payload];
+  cached.cacheSource = @"disk_cache";
+  [host finish:0 response:cached];
   XCTAssertEqual(host.events.count, 2u);
-  XCTAssertEqualObjects(host.events[0][@"request_id"], second[@"request_id"]);
+  XCTAssertNotNil(host.events[0][@"request_id"]);
+  XCTAssertNotEqualObjects(host.events[0][@"request_id"], host.events[1][@"request_id"]);
   XCTAssertEqualObjects(host.events[0][@"phase"], @"consume");
   XCTAssertEqualObjects(host.events[0][@"resource_url_hash"],
                         @"Q7HaREAHGj520CD7v47QfuEwazrPZ/wiGUikE4yzmbQ=");
   XCTAssertEqualObjects(host.events[1][@"resource_url_hash"], host.events[0][@"resource_url_hash"]);
-  XCTAssertEqualObjects(host.events[0][@"cache_source"], @"in_flight");
-  XCTAssertEqualObjects(host.events[1][@"cache_source"], @"http_cache");
+  XCTAssertEqualObjects(host.events[0][@"cache_source"], @"network");
+  XCTAssertEqualObjects(host.events[0][@"request_reused"], @1);
+  XCTAssertEqualObjects(host.events[1][@"cache_source"], @"disk_cache");
+  XCTAssertEqualObjects(host.events[1][@"request_reused"], @0);
   XCTAssertEqualObjects(host.events[1][@"status"], @"success");
   XCTAssertEqualObjects(host.events[1][AnimaXMonitorSourceUrl], @"https://example.org/resource");
 }
@@ -434,31 +437,37 @@ ResourceRequest Request(UriInfo::ContentType type) {
   for (NSUInteger i = 0; i < expected.count; ++i) {
     loader.Load(Request(static_cast<UriInfo::ContentType>(i)),
                 [](TransformRequestIOS, LoaderError) {});
-    // An older host leaves the request untouched. An unrecognized source is also unknown.
+    AnimaXLoaderResponse *response = [AnimaXLoaderResponse
+        responseWithPayload:[@"asset" dataUsingEncoding:NSUTF8StringEncoding]];
+    // A host that reports nothing stays unknown. An unrecognized source is also unknown.
     if (i == 1) {
-      host.requests[i].resourceLoadInfo[@"cache_source"] = @"unrecognized-source";
+      response.cacheSource = @"http_cache";
     }
-    [host finish:i
-        response:[AnimaXLoaderResponse
-                     responseWithPayload:[@"asset" dataUsingEncoding:NSUTF8StringEncoding]]];
+    [host finish:i response:response];
     XCTAssertEqualObjects(host.events[i][@"resource_type"], expected[i]);
     XCTAssertEqualObjects(host.events[i][@"cache_source"], @"unknown");
+    XCTAssertEqualObjects(host.events[i][@"request_reused"], i == 1 ? @0 : nil);
   }
 }
 
 - (void)testFailuresAndCancellationAreNeverCacheHits {
   ResourceLoadRecorder *host = [ResourceLoadRecorder new];
   LoaderWrapperIOS loader(host, host);
+  NSError *cancelled = [NSError errorWithDomain:NSURLErrorDomain
+                                           code:NSURLErrorCancelled
+                                       userInfo:nil];
   for (NSString *status in @[ @"failed", @"cancelled" ]) {
     loader.Load(Request(UriInfo::ContentType::kImage),
                 [self](TransformRequestIOS, LoaderError error) { XCTAssertTrue(!!error); });
-    host.requests.lastObject.resourceLoadInfo[@"cache_source"] = @"memory";
-    host.requests.lastObject.resourceLoadInfo[@"cancelled"] =
-        @([status isEqualToString:@"cancelled"]);
-    [host finish:host.requests.count - 1
-        response:[AnimaXLoaderResponse responseWithErrorMessage:@"load failed"]];
+    AnimaXLoaderResponse *response =
+        [status isEqualToString:@"cancelled"]
+            ? [AnimaXLoaderResponse responseWithError:cancelled]
+            : [AnimaXLoaderResponse responseWithErrorMessage:@"load failed"];
+    response.cacheSource = @"memory";
+    [host finish:host.requests.count - 1 response:response];
     XCTAssertEqualObjects(host.events.lastObject[@"status"], status);
     XCTAssertEqualObjects(host.events.lastObject[@"cache_source"], @"unknown");
+    XCTAssertNil(host.events.lastObject[@"request_reused"]);
   }
 }
 
@@ -466,7 +475,6 @@ ResourceRequest Request(UriInfo::ContentType type) {
   ResourceLoadRecorder *host = [ResourceLoadRecorder new];
   LoaderWrapperIOS loader(host);
   loader.Load(Request(UriInfo::ContentType::kFont), [](TransformRequestIOS, LoaderError) {});
-  XCTAssertNil(host.requests.lastObject.resourceLoadInfo);
   [host finish:0 response:[AnimaXLoaderResponse responseWithPayload:[NSData data]]];
   XCTAssertEqual(host.events.count, 0u);
 }
@@ -475,9 +483,56 @@ ResourceRequest Request(UriInfo::ContentType type) {
   ResourceLoadRecorder *host = [ResourceLoadRecorder new];
   LoaderWrapperIOS loader(host, host);
   loader.Load(Request(UriInfo::ContentType::kJson), [](TransformRequestIOS, LoaderError) {});
-  host.requests.lastObject.resourceLoadInfo[@"cache_source"] = @"memory";
-  [host finish:0 response:[AnimaXLoaderResponse responseWithPayload:[NSData data]]];
+  AnimaXLoaderResponse *response = [AnimaXLoaderResponse responseWithPayload:[NSData data]];
+  response.cacheSource = @"memory";
+  [host finish:0 response:response];
   XCTAssertEqualObjects(host.events.lastObject[@"status"], @"failed");
   XCTAssertEqualObjects(host.events.lastObject[@"cache_source"], @"unknown");
+}
+
+- (void)testReportsWhatTheHostSetBeforeThePlayerRan {
+  ResourceLoadRecorder *host = [ResourceLoadRecorder new];
+  LoaderWrapperIOS loader(host, host);
+  AnimaXLoaderResponse *response =
+      [AnimaXLoaderResponse responseWithPayload:[@"{}" dataUsingEncoding:NSUTF8StringEncoding]];
+  response.cacheSource = @"network";
+  loader.Load(Request(UriInfo::ContentType::kJson), [response](TransformRequestIOS, LoaderError) {
+    // The player starts another request and the host reuses the response object for it.
+    response.cacheSource = @"memory";
+    response.requestReused = YES;
+  });
+  [host finish:0 response:response];
+  XCTAssertEqualObjects(host.events.lastObject[@"cache_source"], @"network");
+  XCTAssertEqualObjects(host.events.lastObject[@"request_reused"], @0);
+}
+
+- (void)testDurationStopsBeforeThePlayerHandlesTheResponse {
+  using Clock = std::chrono::steady_clock;
+  auto ms = [](Clock::duration duration) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+  };
+  ResourceLoadRecorder *host = [ResourceLoadRecorder new];
+  LoaderWrapperIOS loader(host, host);
+  auto player_start = std::make_shared<Clock::time_point>();
+  const auto before_load = Clock::now();
+  loader.Load(Request(UriInfo::ContentType::kJson),
+              [player_start](TransformRequestIOS, LoaderError) {
+                *player_start = Clock::now();
+                [NSThread sleepForTimeInterval:0.05];
+              });
+  const auto after_load = Clock::now();
+  [NSThread sleepForTimeInterval:0.02];
+  AnimaXLoaderResponse *response =
+      [AnimaXLoaderResponse responseWithPayload:[@"{}" dataUsingEncoding:NSUTF8StringEncoding]];
+  response.cacheSource = @"offline";
+  const auto before_finish = Clock::now();
+  [host finish:0 response:response];
+  NSNumber *duration = host.events.lastObject[@"duration_ms"];
+  XCTAssertNotNil(duration);
+  // Bounded by when the test sent the request, completed it and saw the player start, so the
+  // check does not depend on how long the test thread is delayed.
+  XCTAssertGreaterThanOrEqual(duration.longLongValue, ms(before_finish - after_load));
+  XCTAssertLessThanOrEqual(duration.longLongValue, ms(*player_start - before_load));
+  XCTAssertEqualObjects(host.events.lastObject[@"cache_source"], @"offline");
 }
 @end
