@@ -55,6 +55,7 @@ PreloadedAssetResponse PrepareAsset(ResourceType type,
       }
       result.payload_bytes = sizeof(Bitmap) + pixels * bytes_per_pixel;
       result.bitmap = std::move(bitmap);
+      result.image_request = request;
     }
   } else if (type == ResourceType::kFont) {
     auto& font_data = response.payload.raw_data;

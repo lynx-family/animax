@@ -77,10 +77,10 @@ class ResourceResponseConsumer : public AssetVisitor {
   ~ResourceResponseConsumer() override = default;
 
   void SetResourceLoaderResult(ResourceResponse resource_response,
-                               LoaderError error, UriInfo uri) {
+                               LoaderError error, ResourceRequest request) {
     resource_response_ = std::move(resource_response);
     error_ = std::move(error);
-    uri_ = std::move(uri);
+    request_ = std::move(request);
   }
 
   AssetResponse ConsumeAssetResponse() { return std::move(asset_response_); }
@@ -97,8 +97,8 @@ class ResourceResponseConsumer : public AssetVisitor {
   void Visit(ImageAsset& asset) override {
     if (!error_) {
       asset.SetBitmap(std::move(resource_response_.payload.bitmap));
-      if (asset.HasBitmap() && uri_.Valid()) {
-        asset.SetReloadUri(std::move(uri_));
+      if (asset.HasBitmap() && request_.uri_info.Valid()) {
+        asset.SetReloadRequest(std::move(request_));
       }
     }
     asset_response_ = {
@@ -146,7 +146,7 @@ class ResourceResponseConsumer : public AssetVisitor {
   ResourceResponse resource_response_{};
   LoaderError error_{};
   AssetResponse asset_response_{};
-  UriInfo uri_;
+  ResourceRequest request_{};
 };
 
 std::vector<std::shared_ptr<Asset>> MergeCompositionModelAssets(
@@ -211,7 +211,7 @@ void CompositionAssetLoader::Load(CompositionAssetRequest request,
   resource_requests.reserve(assets.size());
   auto need_load_assets = std::vector<std::shared_ptr<Asset>>{};
   auto invalid_assets = std::vector<std::shared_ptr<Asset>>{};
-  std::vector<UriInfo> source_uris;
+  std::vector<ResourceRequest> source_requests;
 
   for (const auto& asset : assets) {
     if (!asset) {
@@ -222,11 +222,11 @@ void CompositionAssetLoader::Load(CompositionAssetRequest request,
     if (resource_request.uri_info.Valid()) {
       // Literal base64 is already in the model. A data URL substituted for
       // "%s" exists only in the resolved request and must be retained.
-      source_uris.push_back(resource_request.type ==
-                                        ResourceRequestType::kLoadBitmap &&
-                                    !static_cast<ImageAsset&>(*asset).IsBase64()
-                                ? resource_request.uri_info
-                                : UriInfo{});
+      source_requests.push_back(
+          resource_request.type == ResourceRequestType::kLoadBitmap &&
+                  !static_cast<ImageAsset&>(*asset).IsBase64()
+              ? resource_request
+              : ResourceRequest{});
       resource_requests.emplace_back(std::move(resource_request));
       need_load_assets.push_back(asset);
     } else {
@@ -255,8 +255,8 @@ void CompositionAssetLoader::Load(CompositionAssetRequest request,
       std::move(resource_requests),
       [total_need_load_asset_count,
        need_load_assets = std::move(need_load_assets), model = request.model,
-       source_uris = std::move(source_uris), callback = std::move(callback),
-       weak_listener = listener_,
+       source_requests = std::move(source_requests),
+       callback = std::move(callback), weak_listener = listener_,
        main_uri](AllSettledResponse<ResourceResponse> responses,
                  LoaderError error) mutable {
         auto resource_response_consumer = ResourceResponseConsumer{};
@@ -268,7 +268,7 @@ void CompositionAssetLoader::Load(CompositionAssetRequest request,
         for (std::size_t i = 0; i < total_need_load_asset_count; ++i) {
           resource_response_consumer.SetResourceLoaderResult(
               std::move(responses.outs[i]), std::move(responses.errors[i]),
-              std::move(source_uris[i]));
+              std::move(source_requests[i]));
           need_load_assets[i]->AcceptVisitor(resource_response_consumer);
           asset_responses.push_back(
               resource_response_consumer.ConsumeAssetResponse());

@@ -33,6 +33,7 @@ struct PreloadedAssetResponse {
   int64_t payload_bytes = 0;
   AssetResponse result{};
   PreloadedAssetStage stage = PreloadedAssetStage::kLoad;
+  ResourceRequest image_request;
 };
 
 // Uses the host's existing resource service. Preparation and completion run on

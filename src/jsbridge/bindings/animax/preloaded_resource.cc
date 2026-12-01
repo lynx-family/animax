@@ -170,10 +170,15 @@ struct Composition::Data : PreloadedResource::Storage {
 };
 
 struct PreloadedImage::Data : PreloadedResource::Storage {
-  Data(std::unique_ptr<Bitmap> value, int64_t bytes)
-      : Storage(bytes), bitmap(std::move(value)) {}
-  void Release() override { bitmap.reset(); }
+  Data(std::unique_ptr<Bitmap> value, ResourceRequest source, int64_t bytes)
+      : Storage(bytes), bitmap(std::move(value)), request(std::move(source)) {}
+  void Release() override {
+    bitmap.reset();
+    request = {};
+  }
   std::unique_ptr<Bitmap> bitmap;
+  // The request that decoded the bitmap; recovery must repeat its size.
+  ResourceRequest request;
 };
 
 struct PreloadedAudio::Data : PreloadedResource::Storage {
@@ -445,7 +450,9 @@ class CompositionOperation
           !model->GetImages().at(id_))
         return MissingSlot(composition, message);
       composition.image_bytes[id_] = resource_->memory_usage;
-      model->GetImages().at(id_)->SetBitmap(std::move(image->bitmap));
+      auto& asset = *model->GetImages().at(id_);
+      asset.SetBitmap(std::move(image->bitmap));
+      asset.SetReloadRequest(std::exchange(image->request, {}));
     } else if (type_ == ResourceType::kFont) {
       auto font = std::static_pointer_cast<PreloadedFont::Data>(resource_);
       if (!model || model->GetFonts().find(id_) == model->GetFonts().end() ||
@@ -722,8 +729,12 @@ class CompositionOperation
           // availability checks above preserve those entries until publication.
           // AlphaPlayer audio, unlike images/fonts, can arrive before a model.
           if (key.first == ResourceType::kImage) {
-            data->model->GetImages().at(id)->SetBitmap(
-                std::move(response.bitmap));
+            auto& asset = *data->model->GetImages().at(id);
+            asset.SetBitmap(std::move(response.bitmap));
+            // Embedded images already retain their source in the model.
+            if (!asset.IsBase64()) {
+              asset.SetReloadRequest(std::move(response.image_request));
+            }
             data->image_bytes[id] = response.payload_bytes;
           } else if (key.first == ResourceType::kFont) {
             data->model->GetFonts().at(id)->SetRawData(
@@ -1228,9 +1239,9 @@ void Composition::UpdateFont(
 }
 
 PreloadedImage::PreloadedImage(std::unique_ptr<Bitmap> bitmap,
-                               int64_t payload_bytes)
-    : PreloadedResource(
-          std::make_shared<Data>(std::move(bitmap), payload_bytes)) {}
+                               ResourceRequest request, int64_t payload_bytes)
+    : PreloadedResource(std::make_shared<Data>(
+          std::move(bitmap), std::move(request), payload_bytes)) {}
 PreloadedImage::~PreloadedImage() = default;
 
 PreloadedAudio::PreloadedAudio(std::shared_ptr<AudioAsset> asset,

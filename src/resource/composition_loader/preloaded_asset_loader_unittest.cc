@@ -46,24 +46,41 @@ TEST(PreloadedAssetLoaderTest, ValidatesImageDimensionsAndMemorySize) {
     return MakeBitmapResourcePayload(
         Bitmap::MakeRGBA(width, height, &pixel, nullptr, nullptr));
   };
-  ResourceRequest exact{.width = 1,
-                        .height = 1,
-                        .id = "icon",
-                        .image_size_mode = ImageSizeMode::kExact};
+  ResourceRequest exact{
+      .uri_info = {.scheme = UriInfo::Scheme::kHttp,
+                   .content_type = UriInfo::ContentType::kImage,
+                   .uri = "https://example.com/icon.png"},
+      .width = 1,
+      .height = 1,
+      .id = "icon",
+      .image_size_mode = ImageSizeMode::kExact};
   auto image = Prepare(ResourceType::kImage, bitmap(1, 1), exact);
   EXPECT_EQ(kSuccess, image.result.error.code);
   EXPECT_EQ("icon", image.result.id);
   EXPECT_EQ(ResourceType::kImage, image.result.type);
+  EXPECT_TRUE(image.image_request.uri_info.Valid());
+  EXPECT_EQ(exact.uri_info.uri, image.image_request.uri_info.uri);
+  EXPECT_EQ(1, image.image_request.width);
+  EXPECT_EQ(1, image.image_request.height);
+  EXPECT_EQ(ImageSizeMode::kExact, image.image_request.image_size_mode);
   ASSERT_NE(nullptr, image.bitmap);
   EXPECT_EQ(&pixel, image.bitmap->Pixels());
   EXPECT_EQ(sizeof(Bitmap) + sizeof(pixel), image.payload_bytes);
 
-  auto wrong_size = Prepare(
-      ResourceType::kImage, bitmap(1, 1),
-      {.width = 2, .height = 1, .image_size_mode = ImageSizeMode::kExact});
+  auto wrong_size = Prepare(ResourceType::kImage, bitmap(1, 1),
+                            {.uri_info = exact.uri_info,
+                             .width = 2,
+                             .height = 1,
+                             .image_size_mode = ImageSizeMode::kExact});
   EXPECT_EQ(kInvalidImageData, wrong_size.result.error.code);
   EXPECT_EQ(nullptr, wrong_size.bitmap);
+  EXPECT_FALSE(wrong_size.image_request.uri_info.Valid());
   EXPECT_EQ(0, wrong_size.payload_bytes);
+
+  auto original = Prepare(ResourceType::kImage, bitmap(1, 1),
+                          {.image_size_mode = ImageSizeMode::kOriginal});
+  EXPECT_EQ(kSuccess, original.result.error.code);
+  EXPECT_EQ(ImageSizeMode::kOriginal, original.image_request.image_size_mode);
   EXPECT_EQ(kInvalidImageData,
             Prepare(ResourceType::kImage, {}).result.error.code);
   auto max = std::numeric_limits<uint32_t>::max();

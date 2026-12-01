@@ -8,7 +8,7 @@
 #include <string>
 
 #include "include/resource/bitmap.h"
-#include "include/resource/uri_info.h"
+#include "include/resource/resource_task.h"
 #include "src/render/image.h"
 #include "src/resource/asset/asset.h"
 #include "src/resource/asset/image_asset_model.h"
@@ -42,7 +42,7 @@ class ImageAsset : public BaseAsset<ImageAsset> {
    *
    * @return true if the image is in Base64 format; false otherwise.
    */
-  bool IsBase64() const;
+  ANIMAX_EXPORT bool IsBase64() const;
 
   /**
    * Checks if the image asset uses polyfill (URI for the image is left as %s).
@@ -85,10 +85,14 @@ class ImageAsset : public BaseAsset<ImageAsset> {
   void ResetModel(ImageAssetModel info);
 
   bool HasBitmap() const { return bitmap_ != nullptr; }
-  // Preserve the resolved source so a newer composition or polyfill cannot
-  // redirect recovery of an image that is still displayed.
-  const UriInfo& ReloadUri() const { return reload_uri_; }
-  void SetReloadUri(UriInfo uri) { reload_uri_ = std::move(uri); }
+  // Preserve the request that loaded the displayed bitmap so a newer
+  // composition or polyfill cannot redirect its recovery. A preloaded
+  // replacement keeps the decode size of its first load, which may differ
+  // from the slot size.
+  const ResourceRequest& ReloadRequest() const { return reload_request_; }
+  void SetReloadRequest(ResourceRequest request) {
+    reload_request_ = std::move(request);
+  }
 
  private:
   // Temporary friend class allowed to fetch resources; to be removed after
@@ -98,7 +102,7 @@ class ImageAsset : public BaseAsset<ImageAsset> {
   ImageAssetModel model_{};
   std::unique_ptr<Bitmap> bitmap_;
   std::unique_ptr<Image> image_;
-  UriInfo reload_uri_;
+  ResourceRequest reload_request_;
 };
 
 }  // namespace animax
