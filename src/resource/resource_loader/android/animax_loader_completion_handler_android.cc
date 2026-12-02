@@ -16,16 +16,21 @@ namespace {
 struct CallbackAndRequestType {
   LoaderWrapperAndroid::CallbackType callback;
   ResourceRequestType request_type;
+  std::string temporary_zip_uri;
+  bool temporary_audio;
 };
 }  // namespace
 
 base::android::ScopedGlobalJavaRef<jobject>
 LoaderWrapperAndroidCallbackToAnimaXLoaderCompletionHandler(
     JNIEnv* env, ResourceRequestType request_type,
-    LoaderWrapperAndroid::CallbackType callback) {
+    LoaderWrapperAndroid::CallbackType callback, std::string temporary_zip_uri,
+    bool temporary_audio) {
   const auto* callback_and_request_type = new CallbackAndRequestType{
       .callback = std::move(callback),
       .request_type = request_type,
+      .temporary_zip_uri = std::move(temporary_zip_uri),
+      .temporary_audio = temporary_audio,
   };
   auto completion_handler =
       Java_AnimaXLoaderCompletionHandler_createCompletionHandler(
@@ -73,6 +78,10 @@ static void OnComplete(JNIEnv* env, jobject jcaller, jlong native_ptr,
     auto transform_request = AnimaXLoaderResponseToTransformRequestAndroid(
         env, static_cast<lynx::animax::ResourceRequestType>(request_type),
         loader_response);
+    transform_request.temporary_zip_uri =
+        std::move(callback_and_request_type->temporary_zip_uri);
+    transform_request.temporary_audio =
+        callback_and_request_type->temporary_audio;
     callback(std::move(transform_request), {});
   }
 }

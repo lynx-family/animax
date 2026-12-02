@@ -28,11 +28,23 @@ void AnimaxUnzipLoaderAndroid::Load(
         std::to_string(std::hash<std::string>{}(request.zip_file_path));
   }
 
-  auto res = Java_AnimaXUnzipLoader_unzip(
-      env,
-      JNIConvertHelper::ConvertToJNIStringUTF(env, request.zip_file_path).Get(),
-      JNIConvertHelper::ConvertToJNIStringUTF(env, request.unzip_folder_path)
-          .Get());
+  auto zip_path =
+      JNIConvertHelper::ConvertToJNIStringUTF(env, request.zip_file_path);
+  auto unzip_path =
+      JNIConvertHelper::ConvertToJNIStringUTF(env, request.unzip_folder_path);
+  auto res =
+      request.zip_url_cache_root.empty()
+          ? Java_AnimaXUnzipLoader_unzip(env, zip_path.Get(), unzip_path.Get())
+          : Java_AnimaXUnzipLoader_unzipForCache(
+                env, zip_path.Get(), unzip_path.Get(),
+                JNIConvertHelper::ConvertToJNIStringUTF(
+                    env, request.zip_url_cache_root)
+                    .Get());
+
+  if (res.IsNull()) {
+    callback(UnzipResponse{}, LoaderError{.code = kUnzipFailed});
+    return;
+  }
 
   auto error = Java_AnimaXUnzipLoader_getError(env, res.Get());
   if (!JNIConvertHelper::ConvertToString(env, error.Get()).empty()) {

@@ -9,16 +9,41 @@ import static com.lynx.animax.util.StreamUtil.getByteArrayFromInputStream;
 import static com.lynx.animax.util.StreamUtil.saveFileFromInputStream;
 
 import android.content.Context;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import androidx.annotation.RestrictTo;
 import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.util.AnimaX;
 import com.lynx.animax.util.AnimaXLog;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.UUID;
 
 public class AnimaXResourceLoader {
   private static final String TAG = "AnimaXResourceLoader";
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public enum TemporaryCacheMode {
+    DISABLED,
+    ZIP_ONLY,
+    ZIP_AND_AUDIO
+  }
+
+  private static volatile TemporaryCacheMode sTemporaryCacheMode = TemporaryCacheMode.DISABLED;
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static void setTemporaryCacheMode(TemporaryCacheMode mode) {
+    sTemporaryCacheMode = mode;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static TemporaryCacheMode getTemporaryCacheMode() {
+    return sTemporaryCacheMode;
+  }
 
   @CalledByNative
   public static String getCacheDirectory() {
@@ -48,6 +73,70 @@ public class AnimaXResourceLoader {
     }
 
     return animaxCacheDir.getAbsolutePath();
+  }
+
+  private static final class TemporaryCachePrefix {
+    static final String VALUE = "tmp_" + UUID.randomUUID().toString().replace("-", "") + "_";
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static String getTemporaryCachePrefix() {
+    return TemporaryCachePrefix.VALUE;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static String getTemporaryCacheDirectory() {
+    Context context = AnimaX.inst().getAppContext();
+    File cacheDir = context == null ? null : context.getCacheDir();
+    return cacheDir == null ? null : new File(cacheDir, "animax/.sdk-temporary-v1").getPath();
+  }
+
+  @CalledByNative
+  private static String createTemporaryResourceFile(boolean zip) {
+    TemporaryCacheMode mode = sTemporaryCacheMode;
+    if (mode != TemporaryCacheMode.ZIP_AND_AUDIO && !(zip && mode == TemporaryCacheMode.ZIP_ONLY)) {
+      return null;
+    }
+
+    File directory = prepareTemporaryCacheDirectory();
+    String prefix = getTemporaryCachePrefix() + (zip ? "zip_" : "audio_");
+    if (directory == null) {
+      if (!zip) {
+        return null;
+      }
+      String cachePath = getCacheDirectory();
+      if (cachePath == null) {
+        return "";
+      }
+      directory = new File(cachePath);
+      prefix = "tmp_zip_";
+    }
+
+    try {
+      return File.createTempFile(prefix, zip ? ".zip" : "", directory).getAbsolutePath();
+    } catch (IOException | SecurityException e) {
+      AnimaXLog.e(TAG, "Failed to create a temporary resource file: " + e);
+      return "";
+    }
+  }
+
+  private static File prepareTemporaryCacheDirectory() {
+    String path = getTemporaryCacheDirectory();
+    if (path == null) {
+      return null;
+    }
+    try {
+      try {
+        Os.mkdir(path, 0700);
+      } catch (ErrnoException e) {
+        if (e.errno != OsConstants.EEXIST) {
+          throw e;
+        }
+      }
+      return OsConstants.S_ISDIR(Os.lstat(path).st_mode) ? new File(path) : null;
+    } catch (ErrnoException e) {
+      return null;
+    }
   }
 
   @CalledByNative

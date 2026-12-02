@@ -8,6 +8,8 @@
 #include <jni.h>
 
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "base/include/platform/android/scoped_java_ref.h"
 #include "include/resource/raw_data.h"
@@ -16,6 +18,10 @@ namespace lynx {
 namespace animax {
 std::unique_ptr<lynx::animax::RawData> JavaByteArrayToRawData(JNIEnv* env,
                                                               jbyteArray data);
+
+// No value means use the legacy path; an empty string means file creation
+// failed.
+std::optional<std::string> CreateTemporaryResourceFile(bool zip);
 
 bool SaveByteArrayIntoFile(const std::string& dst_file_path, jbyteArray data);
 

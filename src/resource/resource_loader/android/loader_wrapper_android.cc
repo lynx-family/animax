@@ -40,9 +40,15 @@ void LoaderWrapperAndroid::Load(ResourceRequest request,
   JNIEnv* env = base::android::AttachCurrentThread();
   auto animax_loader_request =
       ResourceRequestToAnimaXLoaderRequest(env, request);
+  auto temporary_zip_uri =
+      request.temporary_zip ? std::move(request.uri_info.uri) : std::string{};
+  const bool temporary_audio =
+      request.type == ResourceRequestType::kDownloadToLocal &&
+      request.uri_info.content_type == UriInfo::ContentType::kAudio;
   auto animax_completion_handler =
       LoaderWrapperAndroidCallbackToAnimaXLoaderCompletionHandler(
-          env, request.type, std::move(callback));
+          env, request.type, std::move(callback), std::move(temporary_zip_uri),
+          temporary_audio);
   Java_AnimaXLoader_loadWithType(
       env, android_loader.Get(), animax_loader_request.Get(),
       animax_completion_handler.Get(),
