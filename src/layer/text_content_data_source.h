@@ -50,7 +50,7 @@ class ANIMAX_EXPORT TextContentDataSource {
   float GetTracking() const;
   float GetTextSize() const;
   std::string GetFontName() const;
-  void* GetFontMgrCollection() const;
+  void* GetTextLayout() const;
   FontAsset* GetFontAsset() const;
   bool GetLayoutOnlyOnce() const;
 

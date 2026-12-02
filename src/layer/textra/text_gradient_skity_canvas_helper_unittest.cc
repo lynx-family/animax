@@ -14,8 +14,7 @@
 #include "skity/graphic/paint.hpp"
 #include "skity/render/canvas.hpp"
 #include "skity/text/typeface.hpp"
-#include "textra/platform/skity/skity_canvas_helper.h"
-#include "textra/platform/skity/skity_typeface_helper.h"
+#include "src/layer/textra/textra_font_manager_factory.h"
 
 namespace lynx {
 namespace animax {
@@ -80,24 +79,79 @@ void DrawOneGlyph(TextGradientSkityCanvasHelper& helper,
                   skity::Paint::Style style, uint8_t alpha) {
   auto typeface = skity::Typeface::MakeFromFile(kTestFontPath);
   ASSERT_NE(nullptr, typeface);
-  skity::textlayout::SkityTypefaceHelper font(std::move(typeface));
-
-  ttoffice::tttext::SkityPainter painter;
-  painter.SetFillColor(0xFF112233u);
-  painter.SetStrokeColor(0xFF445566u);
-  painter.SetStrokeWidth(2.f);
-  painter.SetTextSize(20.f);
-  painter.platform_painter_ = std::make_unique<skity::Paint>();
-  painter.platform_painter_->SetStyle(style);
-  painter.platform_painter_->SetFillColor(0xFF112233u);
-  painter.platform_painter_->SetStrokeColor(0xFF445566u);
-  painter.platform_painter_->SetStrokeWidth(2.f);
-  painter.platform_painter_->SetAlpha(alpha);
-
-  uint16_t glyphs[] = {font.UnicharToGlyph('A')};
-  float x[] = {0.f};
-  float y[] = {0.f};
-  helper.DrawGlyphs(&font, 1, glyphs, nullptr, 0, 0.f, 0.f, x, y, &painter);
+  auto source = CreateTextraFontManager();
+  textra_text_layout_options_t engine_options{};
+  engine_options.struct_size = sizeof(engine_options);
+  engine_options.backend =
+      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+  engine_options.default_font_manager = source.Get();
+  textra_host::Layout engine;
+  ASSERT_EQ(textra_host::CreateHandle(engine, textra_text_layout_create,
+                                      &engine_options),
+            TEXTRA_STATUS_OK);
+  source.Adopt();
+  textra_host::FontDescriptor descriptor;
+  ASSERT_EQ(
+      textra_host::CreateHandle(descriptor, textra_font_descriptor_create),
+      TEXTRA_STATUS_OK);
+  auto face = std::make_unique<textra_host::SkityTypeface>(std::move(typeface));
+  textra_typeface_options_t face_options{};
+  face_options.struct_size = sizeof(face_options);
+  face_options.backend = engine_options.backend;
+  face_options.native_font = face.get();
+  face_options.callbacks = &textra_host::SkityTypefaceCallbacks();
+  ASSERT_EQ(
+      textra_font_descriptor_set_typeface(descriptor.get(), &face_options),
+      TEXTRA_STATUS_OK);
+  face.release();
+  textra_host::Style text_style;
+  ASSERT_EQ(textra_host::CreateHandle(text_style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_style_set_font_descriptor(text_style.get(), descriptor.get()),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_style_set_text_size(text_style.get(), 20), TEXTRA_STATUS_OK);
+  skity::Paint paint;
+  paint.SetStyle(style);
+  paint.SetFillColor(0xFF112233u);
+  paint.SetStrokeColor(0xFF445566u);
+  paint.SetStrokeWidth(2.f);
+  paint.SetAlpha(alpha);
+  ASSERT_EQ(textra_host::SetSkityForegroundPaint(text_style.get(), paint),
+            TEXTRA_STATUS_OK);
+  textra_host::Paragraph paragraph;
+  textra_paragraph_options_t paragraph_options{};
+  paragraph_options.struct_size = sizeof(paragraph_options);
+  ASSERT_EQ(textra_host::CreateHandle(paragraph, textra_paragraph_create,
+                                      &paragraph_options),
+            TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_paragraph_add_text_run(paragraph.get(), text_style.get(), "A", 1),
+      TEXTRA_STATUS_OK);
+  textra_host::Context context;
+  textra_host::Region region;
+  textra_layout_region_options_t region_options{};
+  region_options.struct_size = sizeof(region_options);
+  region_options.width = region_options.height = 100;
+  ASSERT_EQ(textra_host::CreateHandle(context, textra_text_context_create),
+            TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_host::CreateHandle(region, textra_layout_region_create,
+                                      &region_options),
+            TEXTRA_STATUS_OK);
+  textra_layout_flow_t flow{};
+  ASSERT_EQ(textra_text_layout_layout(engine.get(), paragraph.get(),
+                                      region.get(), context.get(), &flow),
+            TEXTRA_STATUS_OK);
+  auto canvas_options = helper.GetCanvasOptions();
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = &canvas_options;
+  textra_host::Drawer drawer;
+  ASSERT_EQ(
+      textra_host::CreateHandle(drawer, textra_layout_drawer_create, &options),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_layout_drawer_draw_region(drawer.get(), region.get()),
+            TEXTRA_STATUS_OK);
 }
 
 TEST(TextGradientSkityCanvasHelperTest,
