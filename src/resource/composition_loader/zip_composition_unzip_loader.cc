@@ -58,6 +58,7 @@ ZipCompositionUnzipLoader::Ptr ZipCompositionUnzipLoader::MakePipeline(
                 .type = ResourceRequestType::kDownloadToLocal,
                 .uri_info = task.request.uri_info,
                 .cache_by_content = task.request.model_only,
+                .temporary_zip = true,
             };
             resource_loader->Load(
                 std::move(resource_request),
@@ -71,12 +72,7 @@ ZipCompositionUnzipLoader::Ptr ZipCompositionUnzipLoader::MakePipeline(
                         TraceEventType::kRequestCompositionEnd, main_uri);
                     return;
                   }
-                  auto zip_file_path =
-                      UriInfo{.scheme = ParseUriScheme(response.payload.path),
-                              .content_type = UriInfo::ContentType::kZip,
-
-                              .uri = response.payload.path};
-                  task.zip_file_path = std::move(zip_file_path);
+                  task.zip_file = std::move(response.payload);
                   callback(std::move(task), {});
                 });
           });
@@ -89,14 +85,19 @@ ZipCompositionUnzipLoader::Ptr ZipCompositionUnzipLoader::MakePipeline(
           [unzip_loader, weak_model_loader](ZipCompositionModelTask task,
                                             auto callback) mutable {
             UnzipRequest unzip_request{
-                .zip_file_path = task.zip_file_path.uri,
+                .zip_file_path = std::move(task.zip_file.path),
             };
+            if (task.zip_file.temporary_file) {
+              unzip_request.zip_url_cache_root =
+                  std::move(task.zip_file.temporary_file->zip_url_cache_root);
+            }
 
             unzip_loader->Load(
                 std::move(unzip_request),
                 [task = std::move(task), callback = std::move(callback),
                  weak_model_loader](UnzipResponse response,
                                     auto error) mutable {
+                  task.zip_file.temporary_file.reset();
                   // ZipCompositionModel request stage ends here.
                   CompositionModelLoader::OnResourceLoaderTraceEvent(
                       weak_model_loader, TraceEventType::kRequestCompositionEnd,

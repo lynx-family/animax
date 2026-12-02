@@ -13,6 +13,7 @@ namespace animax {
 struct UnzipRequest {
   std::string zip_file_path;
   std::string unzip_folder_path;
+  std::string zip_url_cache_root{};
 };
 
 struct UnzipResponse {

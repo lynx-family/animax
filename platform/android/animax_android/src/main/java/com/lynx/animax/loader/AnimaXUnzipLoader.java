@@ -9,6 +9,13 @@ import com.lynx.animax.base.Status;
 import com.lynx.animax.util.UnzipUtil;
 
 public class AnimaXUnzipLoader {
+  private static volatile boolean sZipDirectoryDeduplicationEnabled;
+
+  /** Enables output directory deduplication for managed temporary ZIPs. Disabled by default. */
+  public static void setZipDirectoryDeduplicationEnabled(boolean enabled) {
+    sZipDirectoryDeduplicationEnabled = enabled;
+  }
+
   @Keep
   public static class UnzipResult {
     private String error;
@@ -65,5 +72,13 @@ public class AnimaXUnzipLoader {
     }
 
     return new UnzipResult(null, unzippedFilePath);
+  }
+
+  @CalledByNative
+  static UnzipResult unzipForCache(String zippedFilePath, String legacyPath, String cachePrefix) {
+    if (!sZipDirectoryDeduplicationEnabled) {
+      return unzip(zippedFilePath, legacyPath);
+    }
+    return UrlZipExtractor.extract(zippedFilePath, legacyPath, cachePrefix);
   }
 }
