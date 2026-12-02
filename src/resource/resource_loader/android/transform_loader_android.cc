@@ -4,10 +4,16 @@
 
 #include "src/resource/resource_loader/android/transform_loader_android.h"
 
+#include <unistd.h>
+
+#include <cerrno>
 #include <chrono>
 
+#include "base/include/md5.h"
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "base/include/platform/android/jni_utils.h"
+#include "src/base/log/log.h"
+#include "src/base/thread/task_runner.h"
 #include "src/resource/loader/exec_loader.h"
 #include "src/resource/loader/pipe_loader.h"
 #include "src/resource/resource_loader/android/animax_closeable_bitmap_reference.h"
@@ -16,6 +22,28 @@
 
 namespace lynx {
 namespace animax {
+
+namespace {
+
+class AndroidTemporaryZip : public TemporaryResourceFile {
+ public:
+  AndroidTemporaryZip(std::string path, std::string cache_root)
+      : TemporaryResourceFile(std::move(cache_root)), path_(std::move(path)) {}
+
+  ~AndroidTemporaryZip() override {
+    GetAnimaXResourceThread()->PostTask([path = std::move(path_)] {
+      if (unlink(path.c_str()) < 0 && errno != ENOENT) {
+        ANIMAX_LOGE("Failed to delete temporary ZIP file.");
+      }
+    });
+  }
+
+ private:
+  std::string path_;
+};
+
+}  // namespace
+
 TransformLoaderAndroid::Ptr MatrixGetLoader(
     const TransformLoaderAndroid::TransformMatrix& matrix,
     TransformRequestInputTypeAndroid input, ResourcePayloadType output) {
@@ -72,11 +100,7 @@ void TransformLoaderAndroid::Load(TransformRequestAndroid input_data,
     return;
   }
 
-  loader->Load(std::move(input_data),
-               [callback = std::move(callback)](
-                   TransformResponseAndroid response, LoaderError err) {
-                 callback(std::move(response), std::move(err));
-               });
+  loader->Load(std::move(input_data), std::move(callback));
 }
 
 TransformLoaderAndroid::Ptr TransformLoaderAndroid::GetLoader(
@@ -166,21 +190,48 @@ void JByteArrayToNativeStringTransformLoader::Load(
     return;
   }
 
-  // assemble the full path to the file
-  uintptr_t pointer_value = reinterpret_cast<uintptr_t>(input_data.input.Get());
-  auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-  size_t hash_value =
-      std::hash<uintptr_t>{}(pointer_value) ^ std::hash<uint64_t>{}(timestamp);
-  std::string local_temporary_file_path =
-      cache_dir_path + "/" + std::to_string(hash_value);
+  auto payload = MakePathResourcePayload({});
+  const bool temporary_zip = !input_data.temporary_zip_uri.empty();
+  bool managed_audio = false;
+  if (temporary_zip || input_data.temporary_audio) {
+    auto temporary_path = CreateTemporaryResourceFile(temporary_zip);
+    if (temporary_path) {
+      if (temporary_path->empty()) {
+        callback(TransformResponseAndroid{},
+                 LoaderError{
+                     .code = kInvalidFilePath,
+                     .message = "Failed to create a temporary resource file."});
+        return;
+      }
+      payload.path = std::move(*temporary_path);
+      if (temporary_zip) {
+        payload.temporary_file = std::make_unique<AndroidTemporaryZip>(
+            payload.path,
+            cache_dir_path + "/zip_" + base::md5(input_data.temporary_zip_uri));
+      } else {
+        managed_audio = true;
+      }
+    }
+  }
 
-  bool res = SaveByteArrayIntoFile(local_temporary_file_path, j_byte_array);
+  if (payload.path.empty()) {
+    const auto pointer_value =
+        reinterpret_cast<uintptr_t>(input_data.input.Get());
+    const auto timestamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto hash_value = std::hash<uintptr_t>{}(pointer_value) ^
+                            std::hash<uint64_t>{}(timestamp);
+    payload.path = cache_dir_path + "/" + std::to_string(hash_value);
+  }
 
-  if (res) {
-    callback(TransformResponseAndroid{.payload = MakePathResourcePayload(
-                                          local_temporary_file_path)},
+  if (SaveByteArrayIntoFile(payload.path, j_byte_array)) {
+    callback(TransformResponseAndroid{.payload = std::move(payload)},
              LoaderError{});
     return;
+  }
+  if (managed_audio) {
+    // Writing failed before the SDK gave the path to the audio decoder.
+    unlink(payload.path.c_str());
   }
   callback(TransformResponseAndroid{},
            LoaderError{.code = kInvalidRawData,
