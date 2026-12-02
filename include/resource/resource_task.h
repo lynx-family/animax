@@ -5,6 +5,10 @@
 #ifndef ANIMAX_INCLUDE_RESOURCE_RESOURCE_TASK_H_
 #define ANIMAX_INCLUDE_RESOURCE_RESOURCE_TASK_H_
 
+#include <memory>
+#include <string>
+#include <utility>
+
 #include "include/resource/bitmap.h"
 #include "include/resource/raw_data.h"
 #include "include/resource/uri_info.h"
@@ -35,6 +39,7 @@ struct ResourceRequest {
   // New independent loads may resolve one URI to different per-page bytes.
   // Preserve legacy URI-based temporary files unless explicitly requested.
   bool cache_by_content = false;
+  bool temporary_zip = false;
 };
 
 enum class ResourcePayloadType {
@@ -45,11 +50,21 @@ enum class ResourcePayloadType {
   kInvalid = kEnumCount,
 };
 
+struct TemporaryResourceFile {
+  explicit TemporaryResourceFile(std::string cache_root)
+      : zip_url_cache_root(std::move(cache_root)) {}
+  virtual ~TemporaryResourceFile() = default;
+
+  std::string zip_url_cache_root;
+};
+
 struct ResourcePayload {
   ResourcePayloadType type = ResourcePayloadType::kInvalid;
   std::string path{};
   std::unique_ptr<Bitmap> bitmap{};
   std::unique_ptr<RawData> raw_data{};
+  // Keeps an SDK-owned temporary ZIP until extraction finishes.
+  std::unique_ptr<TemporaryResourceFile> temporary_file{};
 };
 
 inline ResourcePayload MakePathResourcePayload(std::string path) {

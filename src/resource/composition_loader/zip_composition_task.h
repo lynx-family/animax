@@ -6,13 +6,14 @@
 #define ANIMAX_SRC_RESOURCE_COMPOSITION_LOADER_ZIP_COMPOSITION_TASK_H_
 
 #include "include/resource/raw_data.h"
+#include "include/resource/resource_task.h"
 
 namespace lynx {
 namespace animax {
 
 struct ZipCompositionModelTask {
   CompositionModelRequest request{};
-  UriInfo zip_file_path{};
+  ResourcePayload zip_file{};
   UriInfo json_file_path{};
   std::unique_ptr<RawData> json_data{};
   CompositionModelResponse response{};

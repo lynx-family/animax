@@ -18,6 +18,7 @@
 #include "src/base/log/log.h"
 #include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
+#include "src/resource/resource_loader/android/transform_loaders_util.h"
 
 namespace animax {
 namespace jni {
@@ -55,6 +56,15 @@ std::string GetCacheDirectory() {
   auto cache_directory = Java_AnimaXResourceLoader_getCacheDirectory(env);
   return base::android::JNIConvertHelper::ConvertToString(
       env, cache_directory.Get());
+}
+
+std::optional<std::string> CreateTemporaryResourceFile(bool zip) {
+  JNIEnv* env = base::android::AttachCurrentThread();
+  auto file = Java_AnimaXResourceLoader_createTemporaryResourceFile(env, zip);
+  if (file.IsNull()) {
+    return std::nullopt;
+  }
+  return base::android::JNIConvertHelper::ConvertToString(env, file.Get());
 }
 
 std::unique_ptr<lynx::animax::Bitmap> JavaBitmapToBitmap(JNIEnv* env,
