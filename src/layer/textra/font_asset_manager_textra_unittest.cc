@@ -4,15 +4,20 @@
 #include "src/layer/textra/font_asset_manager_textra.h"
 
 #include "gtest/gtest.h"
+#include "skity/io/data.hpp"
 #include "skity/text/font.hpp"
 #include "skity/text/typeface.hpp"
 #include "src/base/thread/thread_assert.h"
+#include "src/layer/textra/text_content_layout_context.h"
 #include "src/layer/textra/textra_include.h"
+#include "src/layer/textra/textra_skity_font_metrics.h"
+#include "src/layer/textra/textra_skity_font_source.h"
 #include "src/render/font.h"
 #include "src/testing/font_test_data.h"
+#include "src/testing/textra_capi_test_utils.h"
 
-using namespace lynx::animax;
-using namespace ttoffice::tttext;
+namespace lynx {
+namespace animax {
 
 namespace {
 const auto kFontAssetModel = FontAssetModel{.family = "Heiti SC",
@@ -27,7 +32,7 @@ TEST(FontAssetManagerTest, Default) {
   FontAssetManager font_asset_manager;
   EXPECT_EQ(nullptr, font_asset_manager.GetFontMgrCollection());
 
-  FontAssetMap &font_asset_map = font_asset_manager.GetFontAssetMap();
+  FontAssetMap& font_asset_map = font_asset_manager.GetFontAssetMap();
   EXPECT_EQ(0, font_asset_map.size());
 
   auto font_asset = std::make_shared<FontAsset>(kFontAssetModel);
@@ -48,76 +53,118 @@ TEST(FontAssetManagerTest, Default) {
   EXPECT_EQ(redirected_not_exist, name_not_exit);
 }
 
+namespace {
+
+std::shared_ptr<skity::Typeface> MakeFixtureTypeface() {
+  const auto data = MakeTestFontData();
+  return skity::Typeface::MakeFromData(
+      skity::Data::MakeWithCopy(data->Data(), data->Length()));
+}
+
+std::shared_ptr<skity::Typeface> ShapeFont(
+    FontAssetManagerTextra& manager, const std::vector<std::string>& families,
+    textra_font_style_t font_style = {400, 5, TEXTRA_FONT_SLANT_UPRIGHT}) {
+  lynx::animax::textra_capi::FontDescriptor descriptor;
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(
+                descriptor, textra_font_descriptor_create),
+            TEXTRA_STATUS_OK);
+  if (!descriptor) return nullptr;
+  for (const auto& family : families) {
+    EXPECT_EQ(textra_font_descriptor_add_family(descriptor.get(), family.data(),
+                                                family.size(), true),
+              TEXTRA_STATUS_OK);
+  }
+  EXPECT_EQ(
+      textra_font_descriptor_set_font_style(descriptor.get(), &font_style),
+      TEXTRA_STATUS_OK);
+  lynx::animax::textra_capi::Style style;
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  if (!style) return nullptr;
+  EXPECT_EQ(textra_style_set_font_descriptor(style.get(), descriptor.get()),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(textra_style_set_text_size(style.get(), 24), TEXTRA_STATUS_OK);
+  auto* fonts =
+      static_cast<TextraFontCollection*>(manager.GetFontMgrCollection());
+  auto engine = TextContentLayoutContext::CreateLayoutEngine(*fonts);
+  EXPECT_NE(engine, nullptr);
+  if (!engine) return nullptr;
+  auto runs = testing::ShapeAndCapture(engine.get(), style.get());
+  EXPECT_FALSE(runs.empty());
+  return runs.empty() ? nullptr : runs.front().face;
+}
+
+}  // namespace
+
+TEST(FontAssetManagerTest, NormalizesTypographicMetricsForEachTextSize) {
+  auto face = MakeFixtureTypeface();
+  ASSERT_NE(face, nullptr);
+  // The fixture stores the signed ascender and descender in the OS/2 table.
+  uint8_t table[4]{};
+  ASSERT_EQ(face->GetTableData(0x4f532f32, 68, sizeof(table), table),
+            sizeof(table));
+  const float ascent = static_cast<int16_t>((table[0] << 8) | table[1]);
+  const float descent = -static_cast<int16_t>((table[2] << 8) | table[3]);
+  ASSERT_GT(ascent, 0.f);
+  ASSERT_GT(descent, 0.f);
+  textra_capi::SkityFontMetrics metrics(std::move(face));
+  for (float size : {20.f, 45.f}) {
+    const auto result = metrics.GetAscentAndDescent(size);
+    EXPECT_FLOAT_EQ(result.first, size * ascent / (ascent + descent));
+    EXPECT_FLOAT_EQ(result.first + result.second, size);
+  }
+  const textra_capi::SkityFontMetrics missing(nullptr);
+  EXPECT_EQ(missing.GetAscentAndDescent(20.f), std::make_pair(0.f, 0.f));
+}
+
+TEST(FontAssetManagerTest, ImportsNativeTypefaceForCallbackUse) {
+  auto face = MakeFixtureTypeface();
+  ASSERT_NE(face, nullptr);
+  void* imported = nullptr;
+  EXPECT_EQ(textra_capi::ImportSkityTypeface(nullptr, &imported),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(imported, nullptr);
+  const auto* native = textra_capi::GetNativeSkityTypeface(face);
+  ASSERT_NE(native, nullptr);
+  const uint16_t original = face->UnicharToGlyph('A');
+  ASSERT_NE(original, 0);
+  ASSERT_EQ(textra_capi::ImportSkityTypeface(native, &imported),
+            TEXTRA_STATUS_OK);
+  ASSERT_NE(imported, nullptr);
+  face.reset();
+  const auto* callbacks = textra_capi::SkityTypefaceCallbacks();
+  uint16_t glyph = 0;
+  EXPECT_EQ(callbacks->unichar_to_glyph(nullptr, imported, 'A', 0, &glyph),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(glyph, original);
+  callbacks->destroy(nullptr, imported);
+}
+
 TEST(FontAssetManagerTest, Textra) {
   ThreadAssert::Init(ThreadAssert::Type::kGPU);
-
-  FontAssetManagerTextra font_asset_manager;
-  TTFontMgrCollection *font_mgr_collection = static_cast<TTFontMgrCollection *>(
-      font_asset_manager.GetFontMgrCollection());
-  EXPECT_NE(nullptr, font_mgr_collection);
-  auto default_font_manager = font_mgr_collection->GetDefaultFontManager();
-  EXPECT_NE(nullptr, default_font_manager);
-
-  auto asset_font_manager = font_mgr_collection->GetAssetFontManager();
-  EXPECT_NE(nullptr, asset_font_manager);
-
-  FontAssetMap &font_asset_map = font_asset_manager.GetFontAssetMap();
-  EXPECT_EQ(0, font_asset_map.size());
-
-  auto font_asset = std::make_shared<FontAsset>(kFontAssetModel);
-  font_asset->SetRawData(MakeTestFontData());
-  font_asset_map.insert(std::make_pair(kFontAssetModel.name, font_asset));
-  EXPECT_EQ(1, font_asset_map.size());
-
-  auto font_asset_result = font_asset_map[kFontAssetModel.name];
-  EXPECT_NE(nullptr, font_asset_result);
-  EXPECT_EQ(font_asset_result.get(), font_asset.get());
-
-  auto redirected_font_name =
-      font_asset_manager.RedirectNameWithSuffix(kFontAssetModel.name);
-  EXPECT_NE(redirected_font_name, kFontAssetModel.name);  // with suffix
-
-  std::string name_not_exit = "abc_def";
-  auto redirected_not_exist =
-      font_asset_manager.RedirectNameWithSuffix(name_not_exit);
-  EXPECT_EQ(redirected_not_exist, name_not_exit);  // without suffix
-
-  auto *skity_font = font_asset->GetFont();
-  EXPECT_NE(nullptr, skity_font);
-  EXPECT_TRUE(font_asset->IsLoaded());
-
-  FontStyle style_default = FontStyle{};
-  TypefaceRef typeface_null =
-      asset_font_manager->legacyMakeTypeface(nullptr, style_default);
-  EXPECT_EQ(nullptr, typeface_null);
-  TypefaceRef typeface_empty =
-      asset_font_manager->legacyMakeTypeface("", style_default);
-  EXPECT_EQ(nullptr, typeface_empty);
-  TypefaceRef typeface_not_exists =
-      asset_font_manager->legacyMakeTypeface("Songti SC", style_default);
-  EXPECT_EQ(nullptr, typeface_not_exists);
-
-  TypefaceRef typeface_model_match_0 = asset_font_manager->matchFamilyStyle(
-      kFontAssetModel.name.c_str(), style_default);
-  FontStyle style_1 = ttoffice::tttext::FontStyle(
-      FontStyle::kNormal_Weight, FontStyle::kSemiExpanded_Width,
-      FontStyle::kItalic_Slant);
-  TypefaceRef typeface_model_match_1 =
-      asset_font_manager->matchFamilyStyleCharacter(
-          kFontAssetModel.name.c_str(), style_1, nullptr, 0, 0);
-  ASSERT_NE(nullptr, typeface_model_match_0);
-  ASSERT_NE(nullptr, typeface_model_match_1);
-  EXPECT_EQ(typeface_model_match_0->GetUniqueId(),
-            typeface_model_match_1->GetUniqueId());
-
-  FontStyle style_2 = ttoffice::tttext::FontStyle(
-      FontStyle::kLight_Weight, FontStyle::kSemiCondensed_Width,
-      FontStyle::kOblique_Slant);
-  TypefaceRef typeface_model_match_2 = asset_font_manager->legacyMakeTypeface(
-      kFontAssetModel.name.c_str(), style_2);
-  ASSERT_NE(nullptr, typeface_model_match_2);
-  EXPECT_EQ(typeface_model_match_0->GetUniqueId(),
-            typeface_model_match_2->GetUniqueId());
+  FontAssetManagerTextra manager;
+  auto* fonts = manager.GetFontMgrCollection();
+  ASSERT_NE(fonts, nullptr);
+  EXPECT_EQ(fonts, manager.GetFontMgrCollection());
+  EXPECT_TRUE(manager.GetFontAssetMap().empty());
+  auto asset = std::make_shared<FontAsset>(kFontAssetModel);
+  asset->SetRawData(MakeTestFontData());
+  manager.GetFontAssetMap().emplace(kFontAssetModel.name, asset);
+  auto name = manager.RedirectNameWithSuffix(kFontAssetModel.name);
+  EXPECT_NE(name, kFontAssetModel.name);
+  EXPECT_EQ(manager.RedirectNameWithSuffix("missing"), "missing");
+  auto normal = ShapeFont(manager, {name});
+  auto italic = ShapeFont(manager, {name}, {400, 6, TEXTRA_FONT_SLANT_ITALIC});
+  auto oblique =
+      ShapeFont(manager, {name}, {300, 4, TEXTRA_FONT_SLANT_OBLIQUE});
+  ASSERT_NE(normal, nullptr);
+  ASSERT_NE(italic, nullptr);
+  ASSERT_NE(oblique, nullptr);
+  EXPECT_TRUE(asset->IsLoaded());
+  EXPECT_EQ(normal->TypefaceId(),
+            asset->GetFont()->GetFont().GetTypeface()->TypefaceId());
+  EXPECT_EQ(italic->TypefaceId(), normal->TypefaceId());
+  EXPECT_EQ(oblique->TypefaceId(), normal->TypefaceId());
 }
 
 TEST(FontAssetManagerTest, LateRemoteFontDoesNotReuseFallbackDescriptor) {
@@ -128,58 +175,45 @@ TEST(FontAssetManagerTest, LateRemoteFontDoesNotReuseFallbackDescriptor) {
   auto asset = std::make_shared<FontAsset>(model);
   FontAssetManagerTextra manager;
   manager.GetFontAssetMap().emplace(model.name, asset);
-  auto *collection =
-      static_cast<TTFontMgrCollection *>(manager.GetFontMgrCollection());
-  // Provide a deterministic fallback even when the host has no system fonts.
-  FontAssetManagerTextra fallback_manager;
   auto fallback_model = kFontAssetModel;
   fallback_model.name = "TestFallbackFont";
   auto fallback_asset = std::make_shared<FontAsset>(fallback_model);
   fallback_asset->SetRawData(MakeTestFontData(TestFontVariant::kWide));
-  fallback_manager.GetFontAssetMap().emplace(fallback_model.name,
-                                             fallback_asset);
-  auto *fallback_collection = static_cast<TTFontMgrCollection *>(
-      fallback_manager.GetFontMgrCollection());
-  collection->SetTestFontManager(fallback_collection->GetAssetFontManager());
-  collection->SetDefaultFontManager(nullptr);
-  collection->SetDefaultSystemFontFamily(fallback_model.name);
-  FontDescriptor descriptor;
-  descriptor.font_family_list_.push_back(
-      manager.RedirectNameWithSuffix(model.name));
-  auto fallback_faces = collection->findTypefaces(descriptor);
-  ASSERT_FALSE(fallback_faces.empty());
+  manager.GetFontAssetMap().emplace(fallback_model.name, fallback_asset);
+  auto previous_name = manager.RedirectNameWithSuffix(model.name);
+  auto fallback_name = manager.RedirectNameWithSuffix(fallback_model.name);
+  auto fallback = ShapeFont(manager, {previous_name, fallback_name});
+  ASSERT_NE(fallback, nullptr);
   EXPECT_FALSE(asset->IsLoaded());
+  EXPECT_EQ(fallback->TypefaceId(),
+            fallback_asset->GetFont()->GetFont().GetTypeface()->TypefaceId());
 
   asset->SetRawData(MakeTestFontData());
-
   auto updated_name = manager.RedirectNameWithSuffix(model.name);
-  EXPECT_NE(descriptor.font_family_list_.front(), updated_name);
-  descriptor.font_family_list_ = {updated_name};
-  auto loaded_faces = collection->findTypefaces(descriptor);
-  ASSERT_EQ(1u, loaded_faces.size());
-  EXPECT_EQ(asset->GetFont()->GetFont().GetTypeface()->TypefaceId(),
-            loaded_faces.front()->GetUniqueId());
-  EXPECT_NE(fallback_faces.front()->GetUniqueId(),
-            loaded_faces.front()->GetUniqueId());
+  EXPECT_NE(updated_name, previous_name);
+  auto loaded = ShapeFont(manager, {updated_name, fallback_name});
+  ASSERT_NE(loaded, nullptr);
+  EXPECT_EQ(loaded->TypefaceId(),
+            asset->GetFont()->GetFont().GetTypeface()->TypefaceId());
+  EXPECT_NE(fallback->TypefaceId(), loaded->TypefaceId());
 
-  // A shaped result may outlive the asset data that produced its typeface.
+  // Captured native font references remain valid after replacing asset data.
   asset->ResetModel(model);
-  EXPECT_NE(0u, loaded_faces.front()->UnicharToGlyph('A'));
-  EXPECT_GT(loaded_faces.front()->GetHorizontalAdvance(
-                loaded_faces.front()->UnicharToGlyph('A'), 24.f),
-            0.f);
+  auto glyph = loaded->UnicharToGlyph('A');
+  EXPECT_NE(glyph, 0);
+  float advance = 0;
+  skity::Font font(loaded, 24);
+  font.GetWidths(&glyph, 1, &advance);
+  EXPECT_GT(advance, 0);
 }
 
 #if defined(OS_WIN)
 TEST(FontAssetManagerTest, TextraFallsBackWhenLottieFontIsUnavailable) {
   ThreadAssert::Init(ThreadAssert::Type::kGPU);
-
-  FontAssetManagerTextra font_asset_manager;
-  auto *font_mgr_collection = static_cast<TTFontMgrCollection *>(
-      font_asset_manager.GetFontMgrCollection());
-  FontDescriptor descriptor;
-  descriptor.font_family_list_.push_back("__missing_animax_font__");
-
-  EXPECT_FALSE(font_mgr_collection->findTypefaces(descriptor).empty());
+  FontAssetManagerTextra manager;
+  EXPECT_NE(ShapeFont(manager, {"__missing_animax_font__"}), nullptr);
 }
 #endif
+
+}  // namespace animax
+}  // namespace lynx

@@ -1,3 +1,4 @@
+source 'https://github.com/lynx-family/Specs.git'
 source 'https://cdn.cocoapods.org/'
 project './AnimaXExample.xcodeproj'
 

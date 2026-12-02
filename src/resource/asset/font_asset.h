@@ -87,7 +87,13 @@ class FontAsset : public BaseAsset<FontAsset> {
   // a later GetFont() refreshes the asset after a resource update.
   ANIMAX_EXPORT std::shared_ptr<Font> GetFontSnapshot();
 
+  // An external asset becomes available to the font resolver once its data
+  // arrives. Local assets still resolve their named system font.
+  ANIMAX_EXPORT std::shared_ptr<Font> GetAvailableFontSnapshot();
+
  private:
+  std::shared_ptr<Font> GetFontSnapshotLocked();
+
   FontAssetModel model_{};
   mutable std::mutex data_mutex_;
   std::unique_ptr<RawData> raw_data_ = nullptr;

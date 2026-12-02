@@ -150,7 +150,7 @@ deps = {
     'third_party/lynx-textra': {
         "type": "solution",
         "url": "https://github.com/lynx-family/lynx-textra.git",
-        "commit": "b29c5ed91c71888ce13a3c4599b918e1bd6e83d7",
+        "commit": "8f4e9fc953add0cb8db1aa7b17581fc37311cb77",
         "deps_file": "DEPS",
         "ignore_in_git": True,
     },
