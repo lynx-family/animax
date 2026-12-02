@@ -7,6 +7,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
+import android.util.Base64;
 import com.lynx.animax.AnimaXResourceLoader;
 import com.lynx.animax.base.Status;
 import com.lynx.animax.loader.AnimaXUnzipLoader.UnzipResult;
@@ -22,7 +23,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.UUID;
 import java.util.zip.ZipEntry;
 
 final class UrlZipExtractor {
@@ -52,13 +52,15 @@ final class UrlZipExtractor {
 
   private static File createStaging(String archivePath) {
     String scratchPath = AnimaXResourceLoader.getTemporaryCacheDirectory();
-    File parent = new File(archivePath).getAbsoluteFile().getParentFile();
-    if (scratchPath == null || !new File(scratchPath).equals(parent)) {
+    File archive = new File(archivePath).getAbsoluteFile();
+    File parent = archive.getParentFile();
+    String name = archive.getName();
+    if (scratchPath == null || !new File(scratchPath).equals(parent) || !name.endsWith(".zip")) {
       return null;
     }
     try {
-      String prefix = AnimaXResourceLoader.getTemporaryCachePrefix() + "staging_";
-      File staging = new File(parent.getCanonicalFile(), prefix + UUID.randomUUID());
+      String stagingName = name.substring(0, name.length() - ".zip".length()) + ".dir";
+      File staging = new File(parent.getCanonicalFile(), stagingName);
       return staging.mkdir() ? staging : null;
     } catch (IOException | SecurityException e) {
       return null;
@@ -81,8 +83,10 @@ final class UrlZipExtractor {
       if (entries.isEmpty()) {
         return null;
       }
-      File path = new File(cachePrefix + "_" + version(entries));
-      File directory = new File(path.getParentFile().getCanonicalFile(), path.getName());
+      File path = new File(cachePrefix);
+      String urlMd5 = path.getName().substring("zip_".length());
+      File directory =
+          new File(path.getParentFile().getCanonicalFile(), directoryName(urlMd5, entries));
       if (!directory.exists()) {
         try {
           Os.rename(staging.getPath(), directory.getPath());
@@ -99,7 +103,8 @@ final class UrlZipExtractor {
     }
   }
 
-  private static String version(Map<String, ZipEntry> entries) throws NoSuchAlgorithmException {
+  private static String directoryName(String urlMd5, Map<String, ZipEntry> entries)
+      throws NoSuchAlgorithmException {
     MessageDigest digest = MessageDigest.getInstance("SHA-256");
     for (Map.Entry<String, ZipEntry> item : entries.entrySet()) {
       ZipEntry entry = item.getValue();
@@ -112,13 +117,20 @@ final class UrlZipExtractor {
       version.append(Character.forDigit((value & 0xff) >>> 4, 16));
       version.append(Character.forDigit(value & 0xf, 16));
     }
-    return version.toString();
+    String key = urlMd5 + '\0' + version;
+    byte[] hash = digest.digest(key.getBytes(StandardCharsets.UTF_8));
+    return "zip_"
+        + Base64.encodeToString(hash, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
   }
 
   private static boolean repairAndRefresh(File staging, File directory,
       Map<String, ZipEntry> entries) throws IOException, ErrnoException {
-    if (!OsConstants.S_ISDIR(Os.lstat(directory.getPath()).st_mode)) {
-      return false;
+    // Serialize the first touch with the cache cleaner's final check and rename.
+    synchronized (AnimaXResourceLoader.class) {
+      if (!OsConstants.S_ISDIR(Os.lstat(directory.getPath()).st_mode)
+          || !directory.setLastModified(System.currentTimeMillis())) {
+        return false;
+      }
     }
     Set<File> paths = new HashSet<>();
     paths.add(directory);
