@@ -3,58 +3,34 @@
 # LICENSE file in the root directory of this source tree.
 import("../../animax.gni")
 
-textra_backend_sources = [
+textra_shared_sources = [
   "font_asset_manager_textra.cc",
   "font_asset_manager_textra.h",
   "text_content_layout_context.cc",
   "text_content_layout_context.h",
   "text_content_textra.cc",
+  "text_content_textra.h",
   "text_gradient_skity_canvas_helper.cc",
   "text_gradient_skity_canvas_helper.h",
-  "textra_font_manager_factory.cc",
-  "textra_font_manager_factory.h",
-  "textra_include.h",
-]
-
-textra_shared_sources = [
-  "text_content_textra.h",
   "text_helper_textra.cc",
   "text_helper_textra.h",
+  "textra_font_manager_factory.cc",
+  "textra_font_manager_factory.h",
+  "textra_handle.h",
+  "textra_include.h",
+  "textra_line_metrics.h",
+  "textra_skity_font_metrics.h",
+  "textra_skity_font_source.cc",
+  "textra_skity_font_source.h",
+  "textra_skity_paint.h",
 ]
-if (defined(animax_textra_capi_root)) {
-  _capi_layer = "$animax_textra_capi_root/src/layer/textra"
-  foreach(source, textra_backend_sources) {
-    textra_shared_sources += [ "$_capi_layer/$source" ]
-  }
-  textra_shared_sources += [
-    "$_capi_layer/textra_handle.h",
-    "$_capi_layer/textra_line_metrics.h",
-    "$_capi_layer/textra_skity_font_metrics.h",
-    "$_capi_layer/textra_skity_font_source.cc",
-    "$_capi_layer/textra_skity_font_source.h",
-    "$_capi_layer/textra_skity_paint.h",
-  ]
-} else {
-  textra_shared_sources += textra_backend_sources
-}
-
-if (is_wasm) {
-  _factory_root = ""
-  if (defined(animax_textra_capi_root)) {
-    _factory_root = "$_capi_layer/"
-  }
-  textra_native_factory = "${_factory_root}textra_font_manager_factory.cc"
-  textra_web_factory = "${_factory_root}web/textra_font_manager_factory_web.cc"
-}
 
 animax_source_set("textra") {
   sources = textra_shared_sources
-  if (defined(animax_textra_capi_root)) {
-    if (is_ios) {
-      sources += [ "$_capi_layer/ios/textra_skity_font_source_ios.mm" ]
-    } else {
-      sources += [ "$_capi_layer/textra_skity_font_source_portable.cc" ]
-    }
+  if (is_ios) {
+    sources += [ "ios/textra_skity_font_source_ios.mm" ]
+  } else {
+    sources += [ "textra_skity_font_source_portable.cc" ]
   }
 
   if (is_ios || is_mac) {
@@ -69,11 +45,10 @@ animax_source_set("textra") {
       "desktop/textra_register.h",
     ]
   } else if (is_wasm) {
-    sources += [ textra_web_factory ]
-    sources -= [ textra_native_factory ]
+    sources += [ "web/textra_font_manager_factory_web.cc" ]
+    sources -= [ "textra_font_manager_factory.cc" ]
   }
 
-  include_dirs = [ "$textra_search_path/public" ]
   deps = [ "../../render:skity" ]
 
   if (!is_harmony) {
@@ -92,18 +67,14 @@ animax_source_set("textra") {
 if (is_wasm) {
   animax_source_set("textra-wasm-sources") {
     sources = textra_shared_sources + [
+                "textra_skity_font_source_portable.cc",
+                "web/textra_font_manager_factory_web.cc",
                 "web/textra_wasm_register.cc",
-                textra_web_factory,
               ]
-    sources -= [ textra_native_factory ]
-
-    if (defined(animax_textra_capi_root)) {
-      sources += [ "$_capi_layer/textra_skity_font_source_portable.cc" ]
-    }
+    sources -= [ "textra_font_manager_factory.cc" ]
 
     cflags = [ "-fPIC" ]
     cflags_cc = [ "-fno-exceptions" ]
-    include_dirs = [ "$textra_search_path/public" ]
     deps = [ textra_wasm_dep ]
   }
 }

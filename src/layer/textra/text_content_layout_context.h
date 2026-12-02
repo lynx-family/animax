@@ -14,21 +14,25 @@
 namespace lynx {
 namespace animax {
 class TextContentDataSource;
+class TextraFontCollection;
 class TextContentLayoutContext {
  public:
+  static textra_capi::Layout CreateLayoutEngine(
+      TextraFontCollection& font_collection);
+
   void Layout(const TextContentDataSource& data_source,
               const skity::Paint& paint, int32_t layer_alpha = 255);
-  ttoffice::tttext::LayoutRegion* GetLayoutRegion() const {
+  textra_layout_region_t* GetLayoutRegion() const {
     return layout_region_.get();
   }
   bool IsBoxMode() const { return is_box_mode_; }
 
  private:
-  std::unique_ptr<ttoffice::tttext::LayoutRegion> layout_region_;
-  std::unique_ptr<TTParagraph> paragraph_;
-  ttoffice::tttext::SkityPainter tt_painter_;
-  std::vector<std::unique_ptr<ttoffice::tttext::SkityPainter>> range_painters_;
-  bool is_box_mode_;
+  // Destroy the region and paragraph before the engine they reference.
+  textra_capi::Layout engine_;
+  lynx::animax::textra_capi::Paragraph paragraph_;
+  lynx::animax::textra_capi::Region layout_region_;
+  bool is_box_mode_ = false;
 };
 
 }  // namespace animax

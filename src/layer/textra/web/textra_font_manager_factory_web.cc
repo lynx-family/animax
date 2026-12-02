@@ -11,66 +11,50 @@ namespace lynx {
 namespace animax {
 namespace {
 
-class TTAnimaXWebFontManager : public TTSkityFontManager {
- public:
-  TypefaceRef matchFamilyStyle(
-      const char* family_name,
-      const ttoffice::tttext::FontStyle& style) override {
-    auto typeface = WrapWebTypeface(
-        AnimaXWebFontMatchFamilyStyle(family_name, style.GetWeight(),
-                                      style.GetWidth(), style.GetSlant()),
-        "matchFamilyStyle", family_name);
-    return typeface ? typeface
-                    : TTSkityFontManager::matchFamilyStyle(family_name, style);
-  }
-
-  TypefaceRef matchFamilyStyleCharacter(
-      const char* family_name, const ttoffice::tttext::FontStyle& style,
-      const char** bcp47, int bcp47_count, uint32_t character) override {
-    auto typeface =
-        WrapWebTypeface(AnimaXWebFontMatchFamilyStyleCharacter(
-                            family_name, style.GetWeight(), style.GetWidth(),
-                            style.GetSlant(), character),
-                        "matchFamilyStyleCharacter", family_name);
-    return typeface ? typeface
-                    : TTSkityFontManager::matchFamilyStyleCharacter(
-                          family_name, style, bcp47, bcp47_count, character);
-  }
-
-  TypefaceRef legacyMakeTypeface(
-      const char* family_name,
-      ttoffice::tttext::FontStyle style) const override {
-    auto typeface = WrapWebTypeface(
-        AnimaXWebFontMatchFamilyStyle(family_name, style.GetWeight(),
-                                      style.GetWidth(), style.GetSlant()),
-        "legacyMakeTypeface", family_name);
-    return typeface
-               ? typeface
-               : TTSkityFontManager::legacyMakeTypeface(family_name, style);
-  }
-
- private:
-  static TypefaceRef WrapWebTypeface(skity::Typeface* typeface,
-                                     const char* api_name,
-                                     const char* family_name) {
-    if (typeface == nullptr) {
-      ANIMAX_LOGE("TTAnimaXWebFontManager::"
-                  << api_name << " failed, web typeface is null, family_name: "
-                  << (family_name == nullptr ? "" : family_name));
-      return nullptr;
-    }
-
-    auto typeface_ref =
-        std::shared_ptr<skity::Typeface>(typeface, [](skity::Typeface*) {});
-    return std::make_shared<skity::textlayout::SkityTypefaceHelper>(
-        std::move(typeface_ref));
-  }
-};
+const textra_backend_font_manager_api_t &WebFontCallbacks() {
+  static const auto callbacks = [] {
+    auto api = lynx::animax::textra_capi::SkityFontSource::ManagerCallbacks();
+    api.match_family_style = [](void *, void *value, const char *family,
+                                const textra_font_style_t *style, void **face) {
+      auto *web = AnimaXWebFontMatchFamilyStyle(family, style->weight,
+                                                style->width, style->slant);
+      if (web) {
+        return lynx::animax::textra_capi::WrapSkityTypeface(
+            web->weak_from_this().lock(), face);
+      }
+      return lynx::animax::textra_capi::SkityFontSource::ManagerCallbacks()
+          .match_family_style(nullptr, value, family, style, face);
+    };
+    api.match_family_style_literal = api.match_family_style;
+    api.legacy_make_typeface = api.match_family_style;
+    api.legacy_make_typeface_literal = api.match_family_style;
+    api.match_family_style_character =
+        [](void *, void *value, const char *family,
+           const textra_font_style_t *style, const char *const *languages,
+           uint32_t language_count, uint32_t character, void **face) {
+          auto *web = AnimaXWebFontMatchFamilyStyleCharacter(
+              family, style->weight, style->width, style->slant, character);
+          if (web) {
+            return lynx::animax::textra_capi::WrapSkityTypeface(
+                web->weak_from_this().lock(), face);
+          }
+          return lynx::animax::textra_capi::SkityFontSource::ManagerCallbacks()
+              .match_family_style_character(nullptr, value, family, style,
+                                            languages, language_count,
+                                            character, face);
+        };
+    return api;
+  }();
+  return callbacks;
+}
 
 }  // namespace
 
-std::shared_ptr<ttoffice::tttext::IFontManager> CreateTextraFontManager() {
-  return std::make_shared<TTAnimaXWebFontManager>();
+lynx::animax::textra_capi::SkityFontSource CreateTextraFontManager(
+    std::shared_ptr<skity::FontManager> manager) {
+  return lynx::animax::textra_capi::SkityFontSource(
+      manager ? std::move(manager) : skity::FontManager::RefDefault(),
+      &WebFontCallbacks());
 }
 
 }  // namespace animax
