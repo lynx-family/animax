@@ -108,6 +108,7 @@ class AnimaXMainController {
   void SetKeepLastFrame(const bool keep_last_frame);
   void SetFpsEventInterval(long interval);
   void SetMaxFrameRate(const double max_frame_rate);
+  void RequestLayerPropertyFrame(VSyncMonitor::Callback callback);
   void SetProgress(float progress);
   void SetAutoplay(bool autoplay);
   bool EnableDynamicResourceFeature();

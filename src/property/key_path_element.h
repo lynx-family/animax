@@ -14,6 +14,7 @@ namespace lynx {
 namespace animax {
 
 class KeyPathElement;
+class BaseLayer;
 
 /**
  * Type definition for resolved key path elements
@@ -51,6 +52,8 @@ class KeyPathElement : public PropertyUpdateElement {
    * @return The name of the element
    */
   virtual const std::string& GetName() = 0;
+
+  virtual BaseLayer* AsBaseLayer() { return nullptr; }
 };
 }  // namespace animax
 }  // namespace lynx

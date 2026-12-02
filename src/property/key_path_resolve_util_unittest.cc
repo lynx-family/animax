@@ -158,8 +158,9 @@ TEST(KeyPathResolveUtilTest, ResolveElementWithPartialPath) {
 
   EXPECT_FALSE(result.should_propagate_to_child_);
   EXPECT_EQ(result.child_depth_, 2);
-  EXPECT_EQ(match_elements.size(), 1);
+  ASSERT_EQ(match_elements.size(), 1u);
   EXPECT_EQ(match_elements[0].second, &element);
+  EXPECT_EQ(match_elements[0].second->AsBaseLayer(), nullptr);
   EXPECT_EQ(match_elements[0].first.GetKeys().size(), 2);
   EXPECT_EQ(match_elements[0].first.GetKeys()[0], "layer1");
   EXPECT_EQ(match_elements[0].first.GetKeys()[1], "content");

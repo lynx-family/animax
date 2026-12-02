@@ -6,6 +6,7 @@
 #define ANIMAX_SRC_LAYER_BASE_LAYER_H_
 
 #include <memory>
+#include <optional>
 #include <unordered_set>
 #include <utility>
 
@@ -56,6 +57,7 @@ class BaseLayer : public Content,
   DropShadowEffectModel* GetDropEffect();
 
   LayerModel& GetLayerModel() { return layer_model_; }
+  BaseLayer* AsBaseLayer() override { return this; }
   bool HasMatteOnThisLayer() { return matte_layer_ != nullptr; }
   bool HasMaskOnThisLayer() {
     return mask_ && !mask_->GetMaskAnimations().empty();
@@ -63,6 +65,11 @@ class BaseLayer : public Content,
 
   void SetUpInOutAnimations();
   void SetVisible(bool visible);
+  bool CanAnimateLayerProperty(LayerPropertyType property) const;
+  void ApplyLayerAnimationValue(LayerPropertyType property, double value);
+  std::optional<double> GetLayerAnimationValue(LayerPropertyType property);
+  void RestoreLayerAnimationValue(LayerPropertyType property,
+                                  std::optional<double> value);
   void SetMattedLayer(BaseLayer* matted_layer) { matte_layer_ = matted_layer; }
   void SetParentLayer(BaseLayer* layer) { parent_layer_ = layer; }
   void SetCompositionLayer(CompositionLayer* layer) {
@@ -140,11 +147,14 @@ class BaseLayer : public Content,
 
   PropertyUpdateResult UpdateLayerProperty(
       PropertyUpdateContext& context) override;
+  PropertyUpdateResult AddLayerPropertyCallback(
+      PropertyUpdateContext& context) override;
 
   KeyframeAnimation* GetAnimationForProperty(LayerPropertyType type) override;
 
   virtual void HitTest(float x, float y,
-                       std::unordered_set<std::string>& hit_layers);
+                       std::unordered_set<std::string>& hit_layers,
+                       const Matrix* canvas_projection = nullptr);
 
   virtual BaseLayer* FindByName(const std::string& layer_name);
   void GetBoundsInSpace(LayerBoundsSpace bounds_space, RectF& out_bounds);
@@ -152,6 +162,8 @@ class BaseLayer : public Content,
 
  protected:
   friend class InOutAnimationListener;
+
+  bool IsHidden() const;
 
   LayerModel& layer_model_;
   CompositionModel& composition_;
@@ -187,6 +199,7 @@ class BaseLayer : public Content,
   RectF temp_mask_bounds_rect_;
 
   bool visible_ = true;
+  std::optional<bool> animated_visibility_;
   std::unique_ptr<FloatKeyframeAnimation> in_out_animation_;
   std::unique_ptr<InOutAnimationListener> in_out_listener_;
   std::unique_ptr<MaskKeyframeAnimation> mask_;

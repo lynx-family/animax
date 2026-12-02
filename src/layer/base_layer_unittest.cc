@@ -5,14 +5,23 @@
 
 #include "src/layer/base_layer.h"
 
+#include <cmath>
+#include <cstring>
 #include <memory>
+#include <optional>
 
 #include "gtest/gtest.h"
+#include "skity/graphic/bitmap.hpp"
 #include "skity/render/canvas.hpp"
 #include "src/animation/interpolator/interpolator.h"
+#include "src/layer/camera_layer.h"
+#include "src/layer/composition_layer.h"
 #include "src/model/animatable/animatable_transform_model.h"
 #include "src/model/keyframe/keyframe_model.h"
 #include "src/parser/animatable/animatable_transform_parser.h"
+#include "src/parser/composition_parser.h"
+#include "src/parser/layer_parser.h"
+#include "src/render/camera.h"
 #include "src/render/canvas.h"
 
 namespace lynx {
@@ -59,6 +68,7 @@ class TestBaseLayer : public BaseLayer {
   void DrawLayer(Canvas&, Matrix&, int32_t) override { draw_count_++; }
 
   int32_t GetDrawCount() const { return draw_count_; }
+  bool HasYRotation() { return transform_->GetYRotation() != nullptr; }
 
  private:
   RectF bounds_;
@@ -230,6 +240,129 @@ TEST(BaseLayerTest, IdentityCanvasBoundsStillCullOutsideLayer) {
   layer.Draw(canvas, parent_matrix, 255);
 
   EXPECT_EQ(layer.GetDrawCount(), 0);
+}
+
+TEST(BaseLayerTest, LayerOverridesValidateTargetsAndReadWithoutCreating) {
+  CompositionModel composition(1.f);
+  auto layer_model = MakeTestLayerModel(composition);
+  TestBaseLayer layer(*layer_model, composition, RectF());
+  using Type = LayerPropertyType;
+
+  EXPECT_FALSE(layer.CanAnimateLayerProperty(Type::kTransformOpacity));
+  layer.ApplyLayerAnimationValue(Type::kTransformOpacity, 50);
+  EXPECT_EQ(layer.GetLayerAnimationValue(Type::kTransformOpacity),
+            std::nullopt);
+  layer.RestoreLayerAnimationValue(Type::kTransformRotationY, std::nullopt);
+
+  layer.Init();
+  layer.ApplyLayerAnimationValue(Type::kTransformScale, 50);
+  EXPECT_EQ(layer.GetLayerAnimationValue(Type::kTransformScale), std::nullopt);
+  layer.RestoreLayerAnimationValue(Type::kTransformScale, std::nullopt);
+  ASSERT_FALSE(layer.HasYRotation());
+  EXPECT_EQ(layer.GetLayerAnimationValue(Type::kTransformRotationY),
+            std::nullopt);
+  EXPECT_FALSE(layer.HasYRotation());
+  layer.RestoreLayerAnimationValue(Type::kTransformRotationY, std::nullopt);
+  EXPECT_FALSE(layer.HasYRotation());
+}
+
+TEST(BaseLayerTest, RootHitTestFollowsProjectedCard) {
+  constexpr char json[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "assets":[{"id":"card","layers":[
+      {"ind":1,"ty":1,"nm":"button","sw":16,"sh":16,"sc":"#ff0000",
+       "ip":0,"op":60,"st":0,"ks":{"p":{"k":[12,0,0]}}}
+    ]}],
+    "layers":[{"ind":2,"ty":0,"nm":"card","refId":"card","ddd":1,
+               "w":64,"h":64,"ip":0,"op":60,"st":0,"ks":{"ry":{"k":0}}}]
+  })";
+  auto model = CompositionParser::Parse(json, std::strlen(json), 1.f, true);
+  ASSERT_NE(model, nullptr);
+  auto root_model = LayerParser::Parse(*model);
+  CompositionLayer root(*root_model, *model);
+  root.SetLayerModels(model->GetLayers());
+  root.Init();
+  ResolvedKeyPathElements matches;
+  root.ResolveKeyPath(AnimaXKeyPath({"card"}), 0, matches, AnimaXKeyPath());
+  ASSERT_EQ(matches.size(), 1u);
+  auto* card = matches.front().second->AsBaseLayer();
+  ASSERT_NE(card, nullptr);
+  card->ApplyLayerAnimationValue(LayerPropertyType::kTransformRotationY, 60);
+
+  skity::Bitmap bitmap(64, 64);
+  auto skity_canvas = skity::Canvas::MakeSoftwareCanvas(&bitmap);
+  Canvas canvas(skity_canvas.get(), 64, 64, nullptr);
+  Matrix matrix;
+  root.Draw(canvas, matrix, 255);
+  const auto hits_button = [&root](float x) {
+    std::unordered_set<std::string> hits;
+    root.HitTest(x, 8.f, hits);
+    return hits.count("button") == 1;
+  };
+  ASSERT_GT(ColorGetA(bitmap.GetPixel(8, 8)), 0u);
+  ASSERT_EQ(ColorGetA(bitmap.GetPixel(24, 8)), 0u);
+  EXPECT_TRUE(hits_button(8.f));
+  EXPECT_FALSE(hits_button(24.f));
+}
+
+TEST(BaseLayerTest, CameraRotationUsesAndRestoresOverride) {
+  constexpr char json[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[{"ind":1,"ty":13,"nm":"camera","ddd":1,"ip":0,"op":60,
+      "ks":{"p":{"k":[32,32,160]},"a":{"k":[32,32,0]},"ry":{"k":10}},
+      "pe":{"k":160}}]
+  })";
+  auto model = CompositionParser::Parse(json, std::strlen(json), 1.f, true);
+  ASSERT_NE(model, nullptr);
+  auto* camera_model = model->FindLayer(1, "");
+  ASSERT_NE(camera_model, nullptr);
+  CameraLayer layer(*camera_model, *model);
+  layer.Init();
+
+  const auto project_x = [&layer]() {
+    Camera camera(64.f, 64.f, false);
+    EXPECT_TRUE(layer.ConfigCamera(&camera));
+    float point[] = {48.f, 24.f};
+    camera.GetMatrix()->MapPoints(point, 1);
+    return point[0];
+  };
+
+  const auto property = LayerPropertyType::kTransformRotationY;
+  ASSERT_TRUE(layer.CanAnimateLayerProperty(property));
+  const float authored_x = project_x();
+  layer.ApplyLayerAnimationValue(property, 35);
+  EXPECT_GT(std::abs(project_x() - authored_x), 0.1f);
+  layer.RestoreLayerAnimationValue(property, std::nullopt);
+  EXPECT_FLOAT_EQ(project_x(), authored_x);
+}
+
+TEST(BaseLayerTest, SolidOpacityOverrideIsOnlyAppliedOnce) {
+  constexpr char json[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[
+      {"ind":1,"ty":1,"nm":"legacy","sw":16,"sh":16,"sc":"#ffffff",
+       "ip":0,"op":60,"st":0,"ks":{"o":{"k":50}}},
+      {"ind":2,"ty":1,"nm":"animated","sw":16,"sh":16,"sc":"#ffffff",
+       "ip":0,"op":60,"st":0,"ks":{"p":{"k":[24,0,0]}}}
+    ]
+  })";
+  auto model = CompositionParser::Parse(json, std::strlen(json), 1.f, true);
+  ASSERT_NE(model, nullptr);
+  auto root_model = LayerParser::Parse(*model);
+  CompositionLayer root(*root_model, *model);
+  root.SetLayerModels(model->GetLayers());
+  root.Init();
+  auto* animated = root.FindByName("animated");
+  ASSERT_NE(animated, nullptr);
+  animated->ApplyLayerAnimationValue(LayerPropertyType::kTransformOpacity, 50);
+
+  skity::Bitmap bitmap(64, 64);
+  auto skity_canvas = skity::Canvas::MakeSoftwareCanvas(&bitmap);
+  Canvas canvas(skity_canvas.get(), 64, 64, nullptr);
+  Matrix matrix;
+  root.Draw(canvas, matrix, 255);
+  EXPECT_NEAR(63, ColorGetA(bitmap.GetPixel(8, 8)), 1);
+  EXPECT_NEAR(127, ColorGetA(bitmap.GetPixel(32, 8)), 1);
 }
 
 }  // namespace

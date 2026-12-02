@@ -64,6 +64,11 @@ void AnimaXValueAnimator::SetMaxFrameRate(const double max_frame_rate) {
   impl_->SetMaxFrameRate(max_frame_rate);
 }
 
+void AnimaXValueAnimator::RequestLayerPropertyFrame(
+    VSyncMonitor::Callback callback) {
+  impl_->RequestLayerPropertyFrame(std::move(callback));
+}
+
 void AnimaXValueAnimator::SetOriginFrameProperty(
     const double origin_start_frame, const double origin_end_frame,
     const double frame_rate) {

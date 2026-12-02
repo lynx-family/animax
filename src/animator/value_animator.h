@@ -7,11 +7,11 @@
 
 #include <memory>
 
+#include "include/player/vsync_monitor.h"
 #include "src/player/value_animator_listener.h"
 
 namespace lynx {
 namespace animax {
-class VSyncMonitor;
 class ValueAnimator : public std::enable_shared_from_this<ValueAnimator> {
  public:
   static constexpr double kSecondNs = 1000000000.f;
@@ -126,6 +126,9 @@ class ValueAnimator : public std::enable_shared_from_this<ValueAnimator> {
    */
   void Rerender();
 
+  // Runs once, after timeline progress is updated for the same frame.
+  void RequestLayerPropertyFrame(VSyncMonitor::Callback callback);
+
  private:
   enum class State : uint8_t {
     kUnknown = 0,
@@ -135,6 +138,7 @@ class ValueAnimator : public std::enable_shared_from_this<ValueAnimator> {
   ValueAnimator(std::shared_ptr<VSyncMonitor> vsync_monitor,
                 std::weak_ptr<ValueAnimatorListener> listener);
   void SetupOnFrame();
+  void OnVSync(int64_t current_time_ns);
   void OnFrame(int64_t current_time_ns);
   double GetProgress() const;
   bool IsLoopForever();
@@ -144,6 +148,8 @@ class ValueAnimator : public std::enable_shared_from_this<ValueAnimator> {
 
   std::shared_ptr<VSyncMonitor> vsync_monitor_;
   std::weak_ptr<ValueAnimatorListener> listener_;
+  VSyncMonitor::Callback layer_frame_callback_;
+  bool frame_clock_started_ = false;
   // Property Begin
   int32_t loop_count_ = 1;
   bool auto_reverse_ = false;

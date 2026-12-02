@@ -45,8 +45,8 @@ class CompositionLayer : public BaseLayer {
                            ResolvedKeyPathElements& match_elements,
                            const AnimaXKeyPath& current_partial_path) override;
 
-  void HitTest(float x, float y,
-               std::unordered_set<std::string>& hit_layers) override;
+  void HitTest(float x, float y, std::unordered_set<std::string>& hit_layers,
+               const Matrix* canvas_projection = nullptr) override;
 
   BaseLayer* FindByName(const std::string& layer_name) override;
 

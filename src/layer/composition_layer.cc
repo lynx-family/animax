@@ -4,6 +4,7 @@
 
 #include "src/layer/composition_layer.h"
 
+#include <optional>
 #include <unordered_map>
 
 #include "src/layer/layer_factory.h"
@@ -206,7 +207,7 @@ void CompositionLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
 }
 
 void CompositionLayer::UpdateAudio() {
-  if (!visible_ || layer_model_.IsHidden()) {
+  if (!visible_ || IsHidden()) {
     return;
   }
   for (auto& layer : layers_) {
@@ -230,9 +231,41 @@ void CompositionLayer::ResolveChildKeyPath(
 }
 
 void CompositionLayer::HitTest(float x, float y,
-                               std::unordered_set<std::string>& hit_layers) {
+                               std::unordered_set<std::string>& hit_layers,
+                               const Matrix* canvas_projection) {
+  // Preserve hit targets in precompositions hidden by legacy assets.
+  if (animated_visibility_.has_value() && (!visible_ || IsHidden())) {
+    return;
+  }
+  // Accumulate the transforms that DrawLayer puts on the canvas. The
+  // children's cached parent matrices already include the 2D layer chain.
+  std::optional<Matrix> precomp_projection;
+  if (layer_model_.GetEnable3D()) {
+    if (canvas_projection) {
+      precomp_projection.emplace(canvas_projection->GetMatrix());
+      precomp_projection->PreConcat(*matrix_);
+      canvas_projection = &*precomp_projection;
+    } else {
+      canvas_projection = matrix_.get();
+    }
+  }
+
+  std::optional<Matrix> camera_projection;
+  if (camera_) {
+    auto matrix = camera_->GetMatrix();
+    if (canvas_projection) {
+      camera_projection.emplace(canvas_projection->GetMatrix());
+      camera_projection->PreConcat(*matrix);
+    } else {
+      camera_projection.emplace(matrix->GetMatrix());
+    }
+  }
   for (auto& layer : layers_) {
-    layer->HitTest(x, y, hit_layers);
+    const Matrix* projection =
+        camera_projection && layer->GetLayerModel().GetEnable3D()
+            ? &*camera_projection
+            : canvas_projection;
+    layer->HitTest(x, y, hit_layers, projection);
   }
 }
 

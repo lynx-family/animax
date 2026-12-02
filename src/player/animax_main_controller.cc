@@ -322,6 +322,11 @@ void AnimaXMainController::SetMaxFrameRate(const double max_frame_rate) {
   value_animator_->SetMaxFrameRate(max_frame_rate);
 }
 
+void AnimaXMainController::RequestLayerPropertyFrame(
+    VSyncMonitor::Callback callback) {
+  value_animator_->RequestLayerPropertyFrame(std::move(callback));
+}
+
 void AnimaXMainController::SetProgress(float progress) {
   user_progress_ = progress;
   value_animator_->SeekToProgress(progress);

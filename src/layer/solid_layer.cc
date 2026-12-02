@@ -45,9 +45,13 @@ void SolidLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
     return;
   }
 
-  auto opacity = transform_->GetOpacity() == nullptr
-                     ? 100
-                     : transform_->GetOpacity()->GetValue().Get();
+  auto* opacity_animation = transform_->GetOpacity();
+  // BaseLayer::Draw already includes the animated override in parent_alpha.
+  // Keep the authored-opacity behavior for existing materials.
+  auto opacity = opacity_animation && !transform_->GetLayerAnimationValue(
+                                          LayerPropertyType::kTransformOpacity)
+                     ? opacity_animation->GetValue().Get()
+                     : 100;
   auto alpha = parent_alpha / 255.0 *
                (background_alpha / 255.0 * opacity / 100.0) * 255.0;
   paint_->SetAlpha(alpha);

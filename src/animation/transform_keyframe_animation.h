@@ -19,6 +19,7 @@
 #define ANIMAX_SRC_ANIMATION_TRANSFORM_KEYFRAME_ANIMATION_H_
 
 #include <memory>
+#include <optional>
 
 #include "src/animation/base_keyframe_animation.h"
 #include "src/animation/keyframe_animation.h"
@@ -51,6 +52,10 @@ class TransformKeyframeAnimation : public PropertyUpdateElement {
   FloatKeyframeAnimation* GetYRotation() { return y_rotation_.get(); }
   FloatKeyframeAnimation* GetZRotation() { return z_rotation_.get(); }
   OrientationKeyframeAnimation* GetOrientation() { return orientation_.get(); }
+  float GetXRotationValue() const;
+  float GetYRotationValue() const;
+  float GetZRotationValue() const;
+  std::optional<float> GetLayerAnimationValue(LayerPropertyType type) const;
 
   KeyframeAnimation* GetAnimationForProperty(LayerPropertyType type) override;
 
@@ -59,6 +64,20 @@ class TransformKeyframeAnimation : public PropertyUpdateElement {
  private:
   friend class BaseLayer;
 
+  struct LayerAnimationValues {
+    std::optional<float> opacity;
+    std::optional<float> rotation;
+    std::optional<float> rotation_x;
+    std::optional<float> rotation_y;
+    std::optional<float> rotation_z;
+  };
+  using LayerAnimationField = std::optional<float> LayerAnimationValues::*;
+
+  static LayerAnimationField FindLayerAnimationField(LayerPropertyType type);
+  void SetLayerAnimationValue(LayerPropertyType type,
+                              std::optional<float> value);
+  float GetRotationValue(FloatKeyframeAnimation* animation,
+                         LayerAnimationField field) const;
   void ClearSkewValues();
 
   std::unique_ptr<Matrix> matrix_;
@@ -83,6 +102,9 @@ class TransformKeyframeAnimation : public PropertyUpdateElement {
   std::unique_ptr<FloatKeyframeAnimation> y_rotation_;
   std::unique_ptr<FloatKeyframeAnimation> z_rotation_;
   std::unique_ptr<OrientationKeyframeAnimation> orientation_;
+
+  // Allocated only for transforms that receive a native animation override.
+  std::unique_ptr<LayerAnimationValues> layer_animation_values_;
 
   AnimationHost* host_ = nullptr;
 
