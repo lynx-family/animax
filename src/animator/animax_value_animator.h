@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "include/base/visibility_state.h"
+#include "include/player/vsync_monitor.h"
 #include "src/base/thread/task_runner.h"
 #include "src/player/value_animator_listener.h"
 
@@ -15,7 +16,6 @@ namespace lynx {
 namespace animax {
 class TaskRunner;
 class ValueAnimator;
-class VSyncMonitor;
 /**
  * thread safe
  */
@@ -36,6 +36,7 @@ class AnimaXValueAnimator final
   void SetAutoReverse(const bool auto_reverse);
   void SetSpeed(const double speed);
   void SetMaxFrameRate(const double max_frame_rate);
+  void RequestLayerPropertyFrame(VSyncMonitor::Callback callback);
   void SetOriginFrameProperty(const double origin_start_frame,
                               const double origin_end_frame,
                               const double frame_rate);

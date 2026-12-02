@@ -33,15 +33,49 @@ ValueAnimator::ValueAnimator(std::shared_ptr<VSyncMonitor> vsync_monitor,
       listener_(std::move(listener)) {}
 
 void ValueAnimator::SetupOnFrame() {
+  // The monitor coalesces requests and may already hold another player's
+  // callback. It does not report whether this request was accepted.
   vsync_monitor_->AsyncRequestVSync(
       [weak_value_animator = weak_from_this()](int64_t frame_start) {
-        auto value_animator = weak_value_animator.lock();
-        if (!value_animator || !value_animator->IsAnimating()) {
-          return;
+        if (auto animator = weak_value_animator.lock()) {
+          animator->OnVSync(frame_start);
         }
-        value_animator->SetupOnFrame();
-        value_animator->OnFrame(frame_start);
       });
+}
+
+void ValueAnimator::RequestLayerPropertyFrame(VSyncMonitor::Callback callback) {
+  if (!callback) {
+    return;
+  }
+  layer_frame_callback_ = std::move(callback);
+  SetupOnFrame();
+}
+
+void ValueAnimator::OnVSync(int64_t current_time_ns) {
+  const bool playing = IsAnimating();
+  if (!playing && !layer_frame_callback_) {
+    frame_clock_started_ = false;
+    return;
+  }
+
+  if (!frame_clock_started_) {
+    frame_clock_started_ = true;
+    frame_time_anchor_ns_ = current_time_ns;
+    next_frame_ns_ = fps_interval_ns_;
+  } else if (!UpdateNextFrameNs(current_time_ns)) {
+    SetupOnFrame();
+    return;
+  }
+
+  // Work scheduled from OnFrame belongs to the next VSync.
+  auto callback = std::move(layer_frame_callback_);
+  if (playing) {
+    SetupOnFrame();
+    OnFrame(current_time_ns);
+  }
+  if (callback) {
+    callback(current_time_ns);
+  }
 }
 
 void ValueAnimator::OnFrame(int64_t current_time_ns) {
@@ -50,18 +84,11 @@ void ValueAnimator::OnFrame(int64_t current_time_ns) {
   bool end = false;
   bool new_loop = false;
   if (last_time_ms_ == -1.0) {
-    frame_time_anchor_ns_ = current_time_ns;
-    next_frame_ns_ = fps_interval_ns_;
     if (!has_on_start_emit_) {
       has_on_start_emit_ = true;
       start = true;
     }
   } else {
-    if (!UpdateNextFrameNs(current_time_ns)) {
-      // Update failed, means the next frame haven't reach yet, return directly
-      return;
-    }
-
     double time_elapse_ms = current_time_ms - last_time_ms_;
     current_frame_ += speed_ * time_elapse_ms * frame_rate_ / 1000.0;
   }
@@ -229,6 +256,7 @@ void ValueAnimator::Resume() {
     listener->OnResume();
   }
   last_time_ms_ = -1.0;
+  frame_clock_started_ = false;
   SetupOnFrame();
 }
 
@@ -332,6 +360,9 @@ void ValueAnimator::SetOriginFrameProperty(const double origin_start_frame,
 void ValueAnimator::SetMaxFrameRate(const double max_frame_rate) {
   fps_interval_ns_ = kSecondNs / max_frame_rate;
   next_frame_ns_ = 0.f;
+  if (!IsAnimating() && !layer_frame_callback_) {
+    frame_clock_started_ = false;
+  }
 }
 
 }  // namespace animax

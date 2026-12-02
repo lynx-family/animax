@@ -361,6 +361,27 @@ TEST_F(AudioLayerPlaybackTest, OwnIntervalPausesAtOutPointAndResumesOnReentry) {
   });
 }
 
+TEST_F(AudioLayerPlaybackTest, AnimatedVisibilityPausesAndRestoresAudio) {
+  ASSERT_NO_FATAL_FAILURE(Load(kAudioIntervalJSON));
+  actor_->ActSync([this](auto& renderer) {
+    auto* layer = renderer->GetCompositionLayer()->FindByName("audio");
+    ASSERT_NE(layer, nullptr);
+    RenderFrame(*renderer, 45);
+    ASSERT_TRUE(player_->is_playing);
+
+    layer->ApplyLayerAnimationValue(LayerPropertyType::kVisibility, 0);
+    RenderFrame(*renderer, 46);
+    EXPECT_FALSE(player_->is_playing);
+    EXPECT_EQ(player_->pause_count, 1);
+
+    layer->RestoreLayerAnimationValue(LayerPropertyType::kVisibility,
+                                      std::nullopt);
+    RenderFrame(*renderer, 47);
+    EXPECT_TRUE(player_->is_playing);
+    EXPECT_EQ(player_->resume_count, 2);
+  });
+}
+
 TEST_F(AudioLayerPlaybackTest, ParentOutPointPausesStillActiveChildAudio) {
   ASSERT_NO_FATAL_FAILURE(Load(kNestedAudioIntervalJSON));
   actor_->ActSync([this](auto& renderer) {

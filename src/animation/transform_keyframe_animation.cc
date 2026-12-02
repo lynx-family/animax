@@ -239,10 +239,11 @@ Matrix& TransformKeyframeAnimation::GetMatrix() {
     }
   } else if (rotation_) {
     // 2D rotation
-    const auto& rotation_value = rotation_->GetValue();
+    const auto rotation_value =
+        GetRotationValue(rotation_.get(), &LayerAnimationValues::rotation);
 
-    if (!rotation_value.IsEmpty() && rotation_value.Get() != 0) {
-      matrix_->PreRotate(rotation_value.Get());
+    if (rotation_value != 0) {
+      matrix_->PreRotate(rotation_value);
     }
   } else {
     // 3D rotation
@@ -253,18 +254,15 @@ Matrix& TransformKeyframeAnimation::GetMatrix() {
       }
     }
     if (x_rotation_) {
-      auto x_degree =
-          x_rotation_ ? std::fmod(x_rotation_->GetValue().Get(), 360.f) : 0.f;
+      auto x_degree = std::fmod(GetXRotationValue(), 360.f);
       matrix_->PreRotateXYZ(x_degree, 0, 0);
     }
     if (y_rotation_) {
-      auto y_degree =
-          y_rotation_ ? std::fmod(y_rotation_->GetValue().Get(), 360.f) : 0.f;
+      auto y_degree = std::fmod(GetYRotationValue(), 360.f);
       matrix_->PreRotateXYZ(0, y_degree, 0);
     }
     if (z_rotation_) {
-      auto z_degree =
-          z_rotation_ ? std::fmod(z_rotation_->GetValue().Get(), 360.f) : 0.f;
+      auto z_degree = std::fmod(GetZRotationValue(), 360.f);
       matrix_->PreRotateXYZ(0, 0, z_degree);
     }
   }
@@ -387,6 +385,70 @@ void TransformKeyframeAnimation::ClearSkewValues() {
   for (auto i = 0; i < 9; i++) {
     skew_values_[i] = 0.0;
   }
+}
+
+TransformKeyframeAnimation::LayerAnimationField
+TransformKeyframeAnimation::FindLayerAnimationField(LayerPropertyType type) {
+  switch (type) {
+    case LayerPropertyType::kTransformOpacity:
+      return &LayerAnimationValues::opacity;
+    case LayerPropertyType::kTransformRotation:
+      return &LayerAnimationValues::rotation;
+    case LayerPropertyType::kTransformRotationX:
+      return &LayerAnimationValues::rotation_x;
+    case LayerPropertyType::kTransformRotationY:
+      return &LayerAnimationValues::rotation_y;
+    case LayerPropertyType::kTransformRotationZ:
+      return &LayerAnimationValues::rotation_z;
+    default:
+      return nullptr;
+  }
+}
+
+void TransformKeyframeAnimation::SetLayerAnimationValue(
+    LayerPropertyType type, std::optional<float> value) {
+  if (!layer_animation_values_ && !value) {
+    return;
+  }
+  if (auto field = FindLayerAnimationField(type)) {
+    if (!layer_animation_values_) {
+      layer_animation_values_ = std::make_unique<LayerAnimationValues>();
+    }
+    layer_animation_values_.get()->*field = value;
+  }
+}
+
+std::optional<float> TransformKeyframeAnimation::GetLayerAnimationValue(
+    LayerPropertyType type) const {
+  if (layer_animation_values_) {
+    if (auto field = FindLayerAnimationField(type)) {
+      return layer_animation_values_.get()->*field;
+    }
+  }
+  return std::nullopt;
+}
+
+float TransformKeyframeAnimation::GetRotationValue(
+    FloatKeyframeAnimation* animation, LayerAnimationField field) const {
+  if (layer_animation_values_) {
+    const auto& value = layer_animation_values_.get()->*field;
+    if (value) {
+      return *value;
+    }
+  }
+  return animation ? animation->GetValue().Get() : 0.f;
+}
+
+float TransformKeyframeAnimation::GetXRotationValue() const {
+  return GetRotationValue(x_rotation_.get(), &LayerAnimationValues::rotation_x);
+}
+
+float TransformKeyframeAnimation::GetYRotationValue() const {
+  return GetRotationValue(y_rotation_.get(), &LayerAnimationValues::rotation_y);
+}
+
+float TransformKeyframeAnimation::GetZRotationValue() const {
+  return GetRotationValue(z_rotation_.get(), &LayerAnimationValues::rotation_z);
 }
 
 KeyframeAnimation* TransformKeyframeAnimation::GetAnimationForProperty(

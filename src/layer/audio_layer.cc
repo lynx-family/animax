@@ -50,7 +50,7 @@ void AudioLayer::Init() {
 }
 
 void AudioLayer::UpdateAudio() {
-  if (!visible_ || layer_model_.IsHidden() || !audio_controller_) {
+  if (!visible_ || IsHidden() || !audio_controller_) {
     return;
   }
   AttachToAssetOnce();

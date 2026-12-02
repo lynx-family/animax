@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -27,11 +28,9 @@ int64_t FrameTimeNs(int64_t frame_index, int32_t refresh_rate) {
 class FakeVSyncMonitor final : public VSyncMonitor {
  public:
   void AsyncRequestVSync(Callback callback) override {
-    if (pending_callback_) {
-      ADD_FAILURE() << "VSync callback already pending";
-      return;
+    if (!pending_callback_) {
+      pending_callback_ = std::move(callback);
     }
-    pending_callback_ = std::move(callback);
   }
 
   void Fire(int64_t timestamp_ns) {
@@ -56,7 +55,12 @@ class RecordingValueAnimatorListener final : public ValueAnimatorListener {
   void OnStart() override {}
   void OnResume() override {}
   void OnPause() override {}
-  void OnProgress(double, double) override { ++progress_count_; }
+  void OnProgress(double, double) override {
+    ++progress_count_;
+    if (auto callback = std::exchange(next_progress_callback_, {})) {
+      callback();
+    }
+  }
   void OnNewLoop(int32_t) override {}
   void OnEnd() override {}
   void OnCancel() override {}
@@ -64,9 +68,13 @@ class RecordingValueAnimatorListener final : public ValueAnimatorListener {
   void OnRerender() override {}
 
   size_t progress_count() const { return progress_count_; }
+  void SetNextProgressCallback(std::function<void()> callback) {
+    next_progress_callback_ = std::move(callback);
+  }
 
  private:
   size_t progress_count_ = 0;
+  std::function<void()> next_progress_callback_;
 };
 
 class ValueAnimatorTest : public testing::Test {
@@ -174,6 +182,108 @@ TEST_F(ValueAnimatorTest, ChangingMaxFrameRateRebuildsDeadline) {
 
   vsync_monitor_->Fire(FrameTimeNs(3, 120));
   EXPECT_EQ(2u, listener_->progress_count());
+}
+
+TEST_F(ValueAnimatorTest, LayerFrameRunsAfterTimelineOnSameVSync) {
+  animator_->SetMaxFrameRate(30.0);
+  animator_->Start();
+  animator_->RequestLayerPropertyFrame([this](int64_t timestamp_ns) {
+    EXPECT_EQ(0, timestamp_ns);
+    EXPECT_EQ(1u, listener_->progress_count());
+  });
+  vsync_monitor_->Fire(0);
+
+  size_t layer_frames = 0;
+  animator_->RequestLayerPropertyFrame(
+      [this, &layer_frames](int64_t timestamp_ns) {
+        EXPECT_EQ(FrameTimeNs(4, 120), timestamp_ns);
+        EXPECT_EQ(2u, listener_->progress_count());
+        ++layer_frames;
+      });
+  vsync_monitor_->Fire(FrameTimeNs(1, 120));
+  EXPECT_EQ(0u, layer_frames);
+  vsync_monitor_->Fire(FrameTimeNs(4, 120));
+  EXPECT_EQ(1u, layer_frames);
+}
+
+TEST_F(ValueAnimatorTest, LayerFramesUsePlayerLimitWhileTimelineIsPaused) {
+  animator_->SetMaxFrameRate(30.0);
+  size_t layer_frames = 0;
+  for (int index = 0; index <= 120; ++index) {
+    if (!vsync_monitor_->HasPendingCallback()) {
+      animator_->RequestLayerPropertyFrame(
+          [&layer_frames](int64_t) { ++layer_frames; });
+    }
+    vsync_monitor_->Fire(FrameTimeNs(index, 120));
+  }
+  EXPECT_EQ(31u, layer_frames);
+  EXPECT_EQ(0u, listener_->progress_count());
+  EXPECT_FALSE(vsync_monitor_->HasPendingCallback());
+}
+
+TEST_F(ValueAnimatorTest, IdleRateChangeAllowsNextLayerFrameImmediately) {
+  animator_->SetMaxFrameRate(30.0);
+  animator_->Start();
+  vsync_monitor_->Fire(0);
+
+  animator_->Pause();
+  animator_->SetMaxFrameRate(60.0);
+  size_t layer_frames = 0;
+  animator_->RequestLayerPropertyFrame(
+      [&layer_frames](int64_t) { ++layer_frames; });
+  vsync_monitor_->Fire(FrameTimeNs(1, 120));
+
+  EXPECT_EQ(1u, layer_frames);
+  EXPECT_EQ(1u, listener_->progress_count());
+  EXPECT_FALSE(vsync_monitor_->HasPendingCallback());
+}
+
+TEST_F(ValueAnimatorTest, ProgressListenerSchedulesLayerWorkForNextVSync) {
+  animator_->SetMaxFrameRate(60.0);
+  animator_->Start();
+  size_t first_calls = 0;
+  size_t next_calls = 0;
+  animator_->RequestLayerPropertyFrame(
+      [&first_calls](int64_t) { ++first_calls; });
+  listener_->SetNextProgressCallback([this, &next_calls] {
+    animator_->RequestLayerPropertyFrame(
+        [&next_calls](int64_t) { ++next_calls; });
+  });
+
+  vsync_monitor_->Fire(0);
+  EXPECT_EQ(1u, first_calls);
+  EXPECT_EQ(0u, next_calls);
+  vsync_monitor_->Fire(FrameTimeNs(1, 60));
+  EXPECT_EQ(1u, next_calls);
+}
+
+TEST_F(ValueAnimatorTest, EmptyLayerFrameRequestKeepsExistingWork) {
+  animator_->RequestLayerPropertyFrame({});
+  EXPECT_FALSE(vsync_monitor_->HasPendingCallback());
+  size_t layer_frames = 0;
+  animator_->RequestLayerPropertyFrame(
+      [&layer_frames](int64_t) { ++layer_frames; });
+  animator_->RequestLayerPropertyFrame({});
+  vsync_monitor_->Fire(0);
+  EXPECT_EQ(1u, layer_frames);
+}
+
+TEST_F(ValueAnimatorTest, SharedVSyncMonitorAllowsRetryAfterHandoff) {
+  animator_->Start();
+  auto replacement = ValueAnimator::Create(vsync_monitor_, listener_);
+  replacement->SetOriginFrameProperty(0.0, 1000.0, 30.0);
+  replacement->Start();
+  animator_.reset();
+  vsync_monitor_->Fire(0);
+  EXPECT_FALSE(vsync_monitor_->HasPendingCallback());
+
+  size_t layer_frames = 0;
+  replacement->RequestLayerPropertyFrame(
+      [&layer_frames](int64_t) { ++layer_frames; });
+  ASSERT_TRUE(vsync_monitor_->HasPendingCallback());
+  vsync_monitor_->Fire(FrameTimeNs(1, 60));
+  EXPECT_EQ(1u, layer_frames);
+  EXPECT_EQ(1u, listener_->progress_count());
 }
 
 }  // namespace

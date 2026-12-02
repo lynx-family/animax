@@ -5,6 +5,7 @@
 #include "src/layer/base_layer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "src/base/log/log.h"
@@ -20,6 +21,10 @@
 
 namespace lynx {
 namespace animax {
+
+namespace {
+constexpr int32_t kDefaultLayerOpacity = 100;
+}  // namespace
 
 BaseLayer::BaseLayer(LayerModel& layer_model, CompositionModel& model)
     : layer_model_(layer_model),
@@ -93,7 +98,7 @@ void BaseLayer::SetUpInOutAnimations() {
 
 void BaseLayer::Draw(Canvas& canvas, Matrix& parent_matrix,
                      int32_t parent_alpha) {
-  if (!visible_ || layer_model_.IsHidden()) {
+  if (!visible_ || IsHidden()) {
     return;
   }
 
@@ -107,9 +112,11 @@ void BaseLayer::Draw(Canvas& canvas, Matrix& parent_matrix,
 
   parent_matrix_->Set(*matrix_);
 
-  int32_t opacity = 100;
-  auto opacity_animation = transform_->GetOpacity();
-  if (opacity_animation) {
+  int32_t opacity = kDefaultLayerOpacity;
+  if (auto override_opacity = transform_->GetLayerAnimationValue(
+          LayerPropertyType::kTransformOpacity)) {
+    opacity = static_cast<int32_t>(*override_opacity);
+  } else if (auto* opacity_animation = transform_->GetOpacity()) {
     auto opacity_value = opacity_animation->GetValue().Get();
     if (opacity_value != Integer::kMin) {
       opacity = opacity_value;
@@ -514,14 +521,113 @@ void BaseLayer::ResolveChildKeyPath(const AnimaXKeyPath& path, int32_t depth,
                                     const AnimaXKeyPath& current_partial_path) {
 }
 
+bool BaseLayer::IsHidden() const {
+  return animated_visibility_ ? !*animated_visibility_
+                              : layer_model_.IsHidden();
+}
+
+bool BaseLayer::CanAnimateLayerProperty(LayerPropertyType property) const {
+  if (!transform_) {
+    return false;
+  }
+  switch (property) {
+    case LayerPropertyType::kVisibility:
+    case LayerPropertyType::kTransformOpacity:
+      return true;
+    case LayerPropertyType::kTransformRotation:
+      // Creating a 2D rotation would mask existing axis rotations even after
+      // the property override is cleared.
+      return !layer_model_.GetEnable3D() && !transform_->auto_orient_ &&
+             (transform_->rotation_ ||
+              !(transform_->x_rotation_ || transform_->y_rotation_ ||
+                transform_->z_rotation_ || transform_->orientation_));
+    case LayerPropertyType::kTransformRotationX:
+    case LayerPropertyType::kTransformRotationY:
+    case LayerPropertyType::kTransformRotationZ:
+      return layer_model_.GetEnable3D() && !transform_->auto_orient_ &&
+             !transform_->rotation_;
+    default:
+      return false;
+  }
+}
+
+void BaseLayer::ApplyLayerAnimationValue(LayerPropertyType property,
+                                         double value) {
+  if (!CanAnimateLayerProperty(property)) {
+    return;
+  }
+  if (property == LayerPropertyType::kVisibility) {
+    animated_visibility_ = value != 0.0;
+    return;
+  }
+  if (property == LayerPropertyType::kTransformOpacity) {
+    // Preserve the implicit opacity when the animation override is cleared.
+    if (!transform_->GetOpacity()) {
+      transform_->opacity_ =
+          AnimationFactory::Make<IntegerKeyframeAnimation, Integer>(
+              kDefaultLayerOpacity);
+      AddAnimation(transform_->GetOpacity());
+    }
+    transform_->SetLayerAnimationValue(property,
+                                       static_cast<float>(std::lround(value)));
+    return;
+  }
+  if (transform_->GetAnimationForProperty(property)) {
+    transform_->SetLayerAnimationValue(property, static_cast<float>(value));
+  }
+}
+
+std::optional<double> BaseLayer::GetLayerAnimationValue(
+    LayerPropertyType property) {
+  if (!transform_) {
+    return std::nullopt;
+  }
+  if (property == LayerPropertyType::kVisibility) {
+    return animated_visibility_.has_value()
+               ? std::optional<double>(*animated_visibility_)
+               : std::nullopt;
+  }
+
+  return transform_->GetLayerAnimationValue(property);
+}
+
+void BaseLayer::RestoreLayerAnimationValue(LayerPropertyType property,
+                                           std::optional<double> value) {
+  if (!transform_) {
+    return;
+  }
+  if (value) {
+    ApplyLayerAnimationValue(property, *value);
+  } else if (property == LayerPropertyType::kVisibility) {
+    animated_visibility_.reset();
+  } else {
+    transform_->SetLayerAnimationValue(property, std::nullopt);
+  }
+}
+
 PropertyUpdateResult BaseLayer::UpdateLayerProperty(
     PropertyUpdateContext& context) {
   if (context.GetLayerType() == LayerPropertyType::kVisibility) {
+    animated_visibility_.reset();
     layer_model_.SetHidden(!context.GetValue().GetBooleanValue());
     return PropertyUpdateResult::kSuccess;
   }
 
-  return Content::UpdateLayerProperty(context);
+  auto result = Content::UpdateLayerProperty(context);
+  if (result == PropertyUpdateResult::kSuccess && transform_) {
+    transform_->SetLayerAnimationValue(context.GetLayerType(), std::nullopt);
+  }
+  return result;
+}
+
+PropertyUpdateResult BaseLayer::AddLayerPropertyCallback(
+    PropertyUpdateContext& context) {
+  auto result = Content::AddLayerPropertyCallback(context);
+  if (result == PropertyUpdateResult::kSuccess && context.HasValueCallback() &&
+      transform_) {
+    transform_->SetLayerAnimationValue(context.GetLayerType(), std::nullopt);
+  }
+  return result;
 }
 
 KeyframeAnimation* BaseLayer::GetAnimationForProperty(LayerPropertyType type) {
@@ -535,12 +641,19 @@ KeyframeAnimation* BaseLayer::GetAnimationForProperty(LayerPropertyType type) {
 }
 
 void BaseLayer::HitTest(float x, float y,
-                        std::unordered_set<std::string>& hit_layers) {
-  if (!visible_ || layer_model_.IsHidden()) {
+                        std::unordered_set<std::string>& hit_layers,
+                        const Matrix* canvas_projection) {
+  if (!visible_ || IsHidden()) {
     return;
   }
 
-  GetBounds(rect_, *parent_matrix_, false);
+  if (canvas_projection) {
+    Matrix projected_parent(canvas_projection->GetMatrix());
+    projected_parent.PreConcat(*parent_matrix_);
+    GetBounds(rect_, projected_parent, false);
+  } else {
+    GetBounds(rect_, *parent_matrix_, false);
+  }
 
   if (rect_.Contains(x, y)) {
     hit_layers.insert(layer_model_.GetName());

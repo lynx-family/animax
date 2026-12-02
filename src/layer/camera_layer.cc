@@ -61,19 +61,9 @@ bool CameraLayer::ConfigCamera(Camera* camera) {
     orientation_matrix = orientation->GetValue().ToMatrix();
   }
 
-  float alpha = 0, beta = 0, gamma = 0;
-  auto* x_rotation = transform_->GetXRotation();
-  if (x_rotation) {
-    alpha = x_rotation->GetValue().Get();
-  }
-  auto* y_rotation = transform_->GetYRotation();
-  if (y_rotation) {
-    beta = y_rotation->GetValue().Get();
-  }
-  auto* z_rotation = transform_->GetZRotation();
-  if (z_rotation) {
-    gamma = z_rotation->GetValue().Get();
-  }
+  const float alpha = transform_->GetXRotationValue();
+  const float beta = transform_->GetYRotationValue();
+  const float gamma = transform_->GetZRotationValue();
 
   if (alpha != 0 || beta != 0 || gamma != 0) {
     Matrix euler_matrix;
