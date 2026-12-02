@@ -32,6 +32,19 @@ Font* FontAsset::GetFont() { return GetFontSnapshot().get(); }
 
 std::shared_ptr<Font> FontAsset::GetFontSnapshot() {
   std::lock_guard<std::mutex> lock(data_mutex_);
+  return GetFontSnapshotLocked();
+}
+
+std::shared_ptr<Font> FontAsset::GetAvailableFontSnapshot(
+    skity::FontManager* font_manager) {
+  std::lock_guard<std::mutex> lock(data_mutex_);
+  if (!raw_data_ && model_.path_origin != FontPathOrigin::kLocal) {
+    return Font::MatchFromName(model_.family, model_.style, font_manager);
+  }
+  return GetFontSnapshotLocked();
+}
+
+std::shared_ptr<Font> FontAsset::GetFontSnapshotLocked() {
   if (font_ && font_data_revision_ == data_revision_) {
     return font_;
   }

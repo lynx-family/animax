@@ -24,11 +24,13 @@
 #include "skity/text/font.hpp"
 #include "src/base/thread/task_runner.h"
 #include "src/layer/text_helper.h"
+#include "src/layer/textra/font_asset_manager_textra.h"
 #include "src/layer/textra/text_helper_textra.h"
 #include "src/layer/textra/textra_include.h"
 #include "src/render/canvas.h"
 #include "src/render/font.h"
 #include "src/testing/font_test_data.h"
+#include "src/testing/textra_capi_test_utils.h"
 
 namespace lynx {
 namespace animax {
@@ -251,45 +253,26 @@ struct PlayerRun {
 
 enum class TextBackend { kDefault, kTextra };
 
-class TestFallbackFontManager : public ttoffice::tttext::SkityFontManager {
- public:
-  explicit TestFallbackFontManager(TypefaceRef typeface)
-      : typeface_(std::move(typeface)) {}
-
-  TypefaceRef legacyMakeTypeface(const char*,
-                                 ttoffice::tttext::FontStyle) const override {
-    return typeface_;
-  }
-
- private:
-  TypefaceRef typeface_;
-};
-
 class TestTextraTextHelper : public TextHelper {
  public:
   void SetFallbackTypeface(std::shared_ptr<skity::Typeface> typeface) {
-    fallback_ = std::make_shared<TestFallbackFontManager>(
-        std::make_shared<skity::textlayout::SkityTypefaceHelper>(
-            std::move(typeface)));
+    fallback_ =
+        std::make_shared<testing::TestFallbackFontManager>(std::move(typeface));
   }
 
   std::unique_ptr<TextContent> CreateTextContent(
       const TextContentDataSource& data_source) override {
-    // CI may have no system fonts. Keep the real asset manager first so the
-    // external font replaces this fallback through the normal cache path.
-    auto* collection =
-        static_cast<TTFontMgrCollection*>(data_source.GetFontMgrCollection());
-    collection->SetTestFontManager(fallback_);
     return helper_.CreateTextContent(data_source);
   }
 
   std::unique_ptr<FontAssetManager> CreateFontAssetManager() override {
-    return helper_.CreateFontAssetManager();
+    // Asset fonts retain precedence over the deterministic host fallback.
+    return std::make_unique<FontAssetManagerTextra>(fallback_);
   }
 
  private:
   TextHelperTextra helper_;
-  std::shared_ptr<TestFallbackFontManager> fallback_;
+  std::shared_ptr<skity::FontManager> fallback_;
 };
 
 class AnimaXDynamicFontTest : public ::testing::TestWithParam<TextBackend> {
