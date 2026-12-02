@@ -15,6 +15,10 @@
 #include "src/resource/asset/asset.h"
 #include "src/resource/asset/font_asset_model.h"
 
+namespace skity {
+class FontManager;
+}
+
 namespace lynx {
 namespace animax {
 
@@ -87,7 +91,14 @@ class FontAsset : public BaseAsset<FontAsset> {
   // a later GetFont() refreshes the asset after a resource update.
   ANIMAX_EXPORT std::shared_ptr<Font> GetFontSnapshot();
 
+  // Before an external asset arrives, match its named system font, if any.
+  // Leave a missed match to Textra so it can try the remaining font families.
+  ANIMAX_EXPORT std::shared_ptr<Font> GetAvailableFontSnapshot(
+      skity::FontManager* font_manager);
+
  private:
+  std::shared_ptr<Font> GetFontSnapshotLocked();
+
   FontAssetModel model_{};
   mutable std::mutex data_mutex_;
   std::unique_ptr<RawData> raw_data_ = nullptr;

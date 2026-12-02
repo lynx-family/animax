@@ -5,19 +5,73 @@
 #ifndef ANIMAX_SRC_TESTING_TEXTRA_CAPI_TEST_UTILS_H_
 #define ANIMAX_SRC_TESTING_TEXTRA_CAPI_TEST_UTILS_H_
 
+#include <memory>
+#include <skity/io/data.hpp>
 #include <skity/render/canvas.hpp>
+#include <skity/text/font_manager.hpp>
 #include <skity/text/text_blob.hpp>
 #include <skity/text/text_run.hpp>
+#include <skity/text/typeface.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
 #include "src/layer/textra/text_gradient_skity_canvas_helper.h"
 #include "src/layer/textra/textra_include.h"
+#include "src/testing/font_test_data.h"
 
 namespace lynx {
 namespace animax {
 namespace testing {
+
+inline std::shared_ptr<skity::Typeface> MakeFixtureTypeface(
+    TestFontVariant variant = TestFontVariant::kNarrow) {
+  const auto data = MakeTestFontData(variant);
+  return skity::Typeface::MakeFromData(
+      skity::Data::MakeWithCopy(data->Data(), data->Length()));
+}
+
+class TestFallbackFontManager final : public skity::FontManager {
+ public:
+  explicit TestFallbackFontManager(std::shared_ptr<skity::Typeface> typeface)
+      : typeface_(std::move(typeface)) {}
+
+ protected:
+  int OnCountFamilies() const override { return 1; }
+  std::string OnGetFamilyName(int) const override { return "TestFallback"; }
+  std::shared_ptr<skity::FontStyleSet> OnCreateStyleSet(int) const override {
+    return nullptr;
+  }
+  std::shared_ptr<skity::FontStyleSet> OnMatchFamily(
+      const char*) const override {
+    return nullptr;
+  }
+  std::shared_ptr<skity::Typeface> OnMatchFamilyStyle(
+      const char*, const skity::FontStyle&) const override {
+    return typeface_;
+  }
+  std::shared_ptr<skity::Typeface> OnMatchFamilyStyleCharacter(
+      const char*, const skity::FontStyle&, const char*[], int,
+      skity::Unichar) const override {
+    return typeface_;
+  }
+  std::shared_ptr<skity::Typeface> OnMakeFromData(
+      const std::shared_ptr<skity::Data>&, int) const override {
+    return nullptr;
+  }
+  std::shared_ptr<skity::Typeface> OnMakeFromFile(const char*,
+                                                  int) const override {
+    return nullptr;
+  }
+  std::shared_ptr<skity::Typeface> OnGetDefaultTypeface(
+      const skity::FontStyle&) const override {
+    return typeface_;
+  }
+
+ private:
+  std::shared_ptr<skity::Typeface> typeface_;
+};
 
 struct CapturedTextRun {
   std::shared_ptr<skity::Typeface> face;

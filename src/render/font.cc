@@ -161,10 +161,13 @@ std::shared_ptr<Font> Font::MakeFromName(const std::string& family_name,
 }
 
 std::shared_ptr<Font> Font::MatchFromName(const std::string& family_name,
-                                          const std::string& style) {
+                                          const std::string& style,
+                                          skity::FontManager* font_manager) {
   if (family_name.empty()) return nullptr;
   auto font_style = ParseFontStyle(style);
-  auto typeface = MatchNamedTypeface(family_name, font_style);
+  auto typeface = font_manager ? font_manager->MatchFamilyStyle(
+                                     family_name.c_str(), font_style)
+                               : MatchNamedTypeface(family_name, font_style);
   if (!typeface) return nullptr;
   return std::make_shared<Font>(std::make_unique<skity::Font>(typeface),
                                 std::make_unique<skity::FontStyle>(font_style));

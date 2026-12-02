@@ -10,6 +10,7 @@
 
 namespace skity {
 class Font;
+class FontManager;
 class FontStyle;
 class Typeface;
 class TypefaceDelegate;
@@ -24,7 +25,8 @@ class Font {
   static std::shared_ptr<Font> MakeFromName(const std::string& family_name,
                                             const std::string& style);
   static std::shared_ptr<Font> MatchFromName(const std::string& family_name,
-                                             const std::string& style);
+                                             const std::string& style,
+                                             skity::FontManager* font_manager);
 
   static std::unique_ptr<skity::TypefaceDelegate> MakeFallbackDelegate();
 
