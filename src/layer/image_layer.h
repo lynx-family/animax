@@ -41,7 +41,8 @@ class ImageLayer : public BaseLayer {
 
   void DrawLayer(Canvas& canvas, Matrix& matrix, int32_t alpha) override;
 
-  Image* GetImage(RealContext* real_context);
+  std::shared_ptr<Image> GetImage(RealContext* real_context,
+                                  UploadedImages* uploads = nullptr);
 
   KeyframeAnimation* GetAnimationForProperty(LayerPropertyType type) override;
 

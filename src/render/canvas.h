@@ -23,10 +23,13 @@ class GPUSurface;
 namespace lynx {
 namespace animax {
 
+class UploadedImages;
+
 class Canvas {
  public:
   Canvas(skity::Canvas* canvas, int32_t width, int32_t height,
-         skity::GPUContext* context, skity::GPUSurface* surface = nullptr);
+         skity::GPUContext* context, skity::GPUSurface* surface = nullptr,
+         UploadedImages* uploaded_images = nullptr);
 
   ~Canvas() = default;
 
@@ -68,6 +71,7 @@ class Canvas {
   std::unique_ptr<Matrix> GetMatrix() const;
 
   RealContext* GetRealContext() const;
+  UploadedImages* GetUploadedImages() const { return uploaded_images_; }
 
   skity::Canvas* GetSkityCanvas();
 
@@ -81,6 +85,7 @@ class Canvas {
   int32_t width_ = 0, height_ = 0;
   std::unique_ptr<RealContext> real_context_;
   skity::GPUSurface* surface_ = nullptr;
+  UploadedImages* uploaded_images_;
 };
 
 }  // namespace animax
