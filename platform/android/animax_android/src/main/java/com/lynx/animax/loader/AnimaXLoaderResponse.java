@@ -9,15 +9,32 @@ import androidx.annotation.NonNull;
 
 public final class AnimaXLoaderResponse<T> {
   public enum Type { STRING_FILE_PATH, BYTE_ARRAY, BITMAP, ERROR }
-  // Optional source of this completed response. Never sent as request parameters.
+  // Optional: how the host obtained this response. Never sent as request parameters.
   private String mCacheSource;
+  private boolean mRequestReused;
 
+  /**
+   * Reports where the host obtained this response: memory, disk_cache, offline, builtin, network
+   * or unknown. Other values are reported as unknown. Set it before completing the request.
+   */
   public void setCacheSource(String source) {
     mCacheSource = source;
   }
 
   String getCacheSource() {
     return mCacheSource;
+  }
+
+  /**
+   * Reports whether the host shared an identical request that was already in progress. It is
+   * reported only together with a cache source.
+   */
+  public void setRequestReused(boolean reused) {
+    mRequestReused = reused;
+  }
+
+  boolean isRequestReused() {
+    return mRequestReused;
   }
 
   private final Type mType;
