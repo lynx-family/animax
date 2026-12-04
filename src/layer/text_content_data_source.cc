@@ -43,8 +43,8 @@ const DocumentData& TextContentDataSource::GetDocumentData() const {
   DCHECK(animations_.text_keyframe);
   return animations_.text_keyframe->GetValue();
 }
-void* TextContentDataSource::GetFontMgrCollection() const {
-  return font_asset_manager_.GetFontMgrCollection();
+void* TextContentDataSource::GetTextLayout() const {
+  return font_asset_manager_.GetTextLayout();
 }
 
 int32_t TextContentDataSource::GetColor() const {

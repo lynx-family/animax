@@ -65,6 +65,6 @@ if (is_wasm) {
     cflags = [ "-fPIC" ]
     cflags_cc = [ "-fno-exceptions" ]
     include_dirs = [ "$textra_search_path/public" ]
-    deps = [ "$textra_search_path/src:textlayout" ]
+    deps = [ "$textra_search_path/src:capi" ]
   }
 }

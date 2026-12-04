@@ -18,17 +18,16 @@ class TextContentLayoutContext {
  public:
   void Layout(const TextContentDataSource& data_source,
               const skity::Paint& paint, int32_t layer_alpha = 255);
-  ttoffice::tttext::LayoutRegion* GetLayoutRegion() const {
+  textra_layout_region_t* GetLayoutRegion() const {
     return layout_region_.get();
   }
   bool IsBoxMode() const { return is_box_mode_; }
 
  private:
-  std::unique_ptr<ttoffice::tttext::LayoutRegion> layout_region_;
-  std::unique_ptr<TTParagraph> paragraph_;
-  ttoffice::tttext::SkityPainter tt_painter_;
-  std::vector<std::unique_ptr<ttoffice::tttext::SkityPainter>> range_painters_;
-  bool is_box_mode_;
+  // The region borrows the paragraph; its engine belongs to the data source.
+  textra_host::Paragraph paragraph_;
+  textra_host::Region layout_region_;
+  bool is_box_mode_ = false;
 };
 
 }  // namespace animax

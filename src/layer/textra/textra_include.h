@@ -5,26 +5,19 @@
 #ifndef ANIMAX_SRC_LAYER_TEXTRA_TEXTRA_INCLUDE_H_
 #define ANIMAX_SRC_LAYER_TEXTRA_TEXTRA_INCLUDE_H_
 
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/platform/skity/skity_canvas_helper.h>
-#include <textra/text_layout.h>
+#include <textra/capi/host/capi_handle.h>
+#include <textra/capi/host/skity_canvas_callbacks.h>
 
-#if defined(OS_IOS)
-#include <textra/platform/skity/skity_font_manager_coretext.h>
-#else
-#include <textra/platform/skity/skity_font_manager.h>
-#endif
+#include "src/base/log/log.h"
 
 namespace lynx {
 namespace animax {
 
-using TTFontMgrCollection = ttoffice::tttext::FontmgrCollection;
-#if defined(OS_IOS)
-using TTSkityFontManager = ttoffice::tttext::SkityFontManagerCoreText;
-#else
-using TTSkityFontManager = ttoffice::tttext::SkityFontManager;
-#endif  // OS_IOS
+inline bool CheckTextra(textra_status_t status) {
+  if (status == TEXTRA_STATUS_OK) return true;
+  ANIMAX_LOGE("Text C API failed, status=" << status);
+  return false;
+}
 
 }  // namespace animax
 }  // namespace lynx
