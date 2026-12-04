@@ -26,6 +26,8 @@ struct TransformRequestAndroid {
   TransformRequestInputTypeAndroid input_type =
       TransformRequestInputTypeAndroid::kInvalid;
   ResourcePayloadType output_type = ResourcePayloadType::kInvalid;
+  std::string temporary_zip_uri{};
+  bool temporary_audio = false;
 };
 
 using TransformResponseAndroid = ResourceResponse;

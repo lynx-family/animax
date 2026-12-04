@@ -72,6 +72,68 @@ TEST(ZipCompositionUnzipLoaderTest, LoadFromUri) {
       });
 }
 
+class OwnedZipFileTest : public TestWithParam<bool> {};
+
+class RecordedTemporaryZip : public TemporaryResourceFile {
+ public:
+  RecordedTemporaryZip(std::string cache_root, bool& released)
+      : TemporaryResourceFile(std::move(cache_root)), released_(released) {}
+  ~RecordedTemporaryZip() override { released_ = true; }
+
+ private:
+  bool& released_;
+};
+
+TEST_P(OwnedZipFileTest, ReleasesTheArchiveWhenUnzipCompletes) {
+  static constexpr auto url_cache_root = "/tmp/zip_url_hash";
+  auto resource_loader = std::make_shared<MockResourceLoader>();
+  auto unzip_loader = std::make_shared<MockUnzipLoader>();
+  auto loader =
+      ZipCompositionUnzipLoader::MakeLoader(resource_loader, unzip_loader);
+
+  bool released = false;
+  bool completed = false;
+  MockUnzipLoader::CallbackType finish_unzip;
+  EXPECT_CALL(*resource_loader, Load(_, _))
+      .WillOnce([&released](ResourceRequest request, auto callback) {
+        EXPECT_TRUE(request.temporary_zip);
+        auto payload = MakePathResourcePayload(unzip_file_path);
+        payload.temporary_file =
+            std::make_unique<RecordedTemporaryZip>(url_cache_root, released);
+        callback(ResourceResponse{.payload = std::move(payload)}, {});
+      });
+  EXPECT_CALL(*unzip_loader, Load(_, _))
+      .WillOnce([&finish_unzip](UnzipRequest request, auto callback) {
+        EXPECT_EQ(unzip_file_path, request.zip_file_path);
+        EXPECT_EQ(url_cache_root, request.zip_url_cache_root);
+        finish_unzip = std::move(callback);
+      });
+
+  const bool unzip_fails = GetParam();
+  loader->Load(
+      CompositionModelRequest{
+          .uri_info =
+              UriInfo{
+                  .scheme = ParseUriScheme(zip_uri),
+                  .content_type = UriInfo::ContentType::kZip,
+                  .uri = zip_uri,
+              },
+      },
+      [&](ZipCompositionModelTask, LoaderError error) {
+        EXPECT_EQ(unzip_fails, !!error);
+        EXPECT_TRUE(released);
+        completed = true;
+      });
+
+  ASSERT_TRUE(!!finish_unzip);
+  EXPECT_FALSE(released);
+  finish_unzip(UnzipResponse{.path = unzip_folder_path},
+               unzip_fails ? LoaderError{.code = kUnzipFailed} : LoaderError{});
+  EXPECT_TRUE(completed);
+}
+
+INSTANTIATE_TEST_SUITE_P(Outcomes, OwnedZipFileTest, Values(false, true));
+
 TEST(ZipCompositionUnzipLoaderTest, LoadInvalidUri) {
   auto resource_loader = std::make_shared<MockResourceLoader>();
   auto unzip_loader = std::make_shared<MockUnzipLoader>();
