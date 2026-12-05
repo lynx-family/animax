@@ -629,6 +629,12 @@ static void CancelPendingCompositionBinding(JNIEnv* env, jobject jcaller,
   }
 }
 
+static jboolean RenewCompositionReceiver(JNIEnv* env, jobject jcaller,
+                                         jlong player) {
+  auto player_ptr = GetAnimaXPlayerSharedPtr(player);
+  return player_ptr && player_ptr->RenewCompositionReceiver();
+}
+
 static void SetFpsEventInterval(JNIEnv* env, jobject jcaller, jlong player,
                                 jlong interval) {
   auto player_ptr = GetAnimaXPlayerSharedPtr(player);

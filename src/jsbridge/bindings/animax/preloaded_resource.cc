@@ -280,10 +280,10 @@ class CompositionOperation
         host_(composition->host),
         player_(player) {}
 
-  void BeginBinding(uint64_t id) {
+  void BeginBinding(uint64_t token, uint64_t id) {
     auto player = player_.lock();
     binding_request_ = player->BeginCompositionBinding(
-        id,
+        token, id,
         [weak = weak_from_this()](bool, std::string code, std::string message) {
           if (auto self = weak.lock()) {
             AssetPreparationSnapshot snapshot;
@@ -1155,7 +1155,7 @@ void Composition::PreloadAssets(
       std::move(callback), NapiEnv()));
 }
 
-void Composition::Bind(std::shared_ptr<AnimaXPlayer> player,
+void Composition::Bind(std::shared_ptr<AnimaXPlayer> player, uint64_t token,
                        uint64_t request_id,
                        std::unique_ptr<NapiOnAssetsPreparedCallback> callback) {
   auto operation = std::make_shared<CompositionOperation>(
@@ -1169,7 +1169,7 @@ void Composition::Bind(std::shared_ptr<AnimaXPlayer> player,
   }
   // Registration immediately supersedes an older pending Player request;
   // waiting for this Composition's FIFO must not reverse JS call order.
-  operation->BeginBinding(request_id);
+  operation->BeginBinding(token, request_id);
   EnqueueOperation(std::move(operation));
 }
 

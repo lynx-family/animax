@@ -546,7 +546,8 @@ std::shared_ptr<CompositionBindingRequest> BeginBinding(
     AnimaXPlayer& player, uint64_t id,
     const std::shared_ptr<BindingProbe>& probe) {
   return player.BeginCompositionBinding(
-      id, [probe](bool success, std::string code, std::string message) {
+      player.GetInstanceToken(), id,
+      [probe](bool success, std::string code, std::string message) {
         std::lock_guard<std::mutex> lock(probe->mutex);
         probe->completions.push_back(
             {success, std::move(code), std::move(message)});
@@ -651,6 +652,49 @@ class AnimaXRendererCompositionTest : public ::testing::Test {
       std::make_shared<std::atomic<bool>>(true);
   std::shared_ptr<AnimaXPlayer> player_;
 };
+
+TEST_F(AnimaXRendererCompositionTest, RenewReceiver_StopsPreviousItemClock) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  player_->SetLoop(true);
+  player_->SetAutoplay(true);
+  ASSERT_NO_FATAL_FAILURE(Install(1, MakeBindingModel(30.f)));
+  ASSERT_TRUE(player_->IsAnimating());
+
+  // The list reuses the element while it is visible.
+  ASSERT_TRUE(player_->RenewCompositionReceiver());
+  EXPECT_FALSE(player_->IsAnimating());
+
+  // The next item still plays on its own.
+  ASSERT_NO_FATAL_FAILURE(Install(2, MakeBindingModel(60.f)));
+  EXPECT_TRUE(player_->IsAnimating());
+
+  // The list reuses the element after it was hidden during playback.
+  player_->OnHide(VisibilityState::kAttach);
+  ASSERT_TRUE(player_->RenewCompositionReceiver());
+  player_->OnShow(VisibilityState::kAttach);
+  EXPECT_FALSE(player_->IsAnimating());
+}
+
+TEST_F(AnimaXRendererCompositionTest,
+       RenewReceiver_ShowDoesNotAutoplayPreviousItem) {
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+  player_->SetLoop(true);
+  player_->SetAutoplay(true);
+  // The previous item was installed while hidden, so it never started.
+  player_->OnHide(VisibilityState::kAttach);
+  ASSERT_NO_FATAL_FAILURE(Install(1, MakeBindingModel(30.f)));
+
+  ASSERT_TRUE(player_->RenewCompositionReceiver());
+  player_->OnShow(VisibilityState::kAttach);
+  EXPECT_FALSE(player_->IsAnimating());
+
+  // An item installed while hidden still plays once it is shown.
+  player_->OnHide(VisibilityState::kAttach);
+  ASSERT_NO_FATAL_FAILURE(Install(2, MakeBindingModel(60.f)));
+  EXPECT_FALSE(player_->IsAnimating());
+  player_->OnShow(VisibilityState::kAttach);
+  EXPECT_TRUE(player_->IsAnimating());
+}
 
 TEST_F(AnimaXRendererCompositionTest,
        SubmitComposition_WithoutHost_FailsUnsupportedCapability) {
@@ -1034,7 +1078,8 @@ class AnimaXLayerAnimationTest : public testing::Test {
     auto model = CompositionParser::Parse(
         kLayerAnimationComposition, std::strlen(kLayerAnimationComposition),
         1.0f, true);
-    auto request = bound_player_->BeginCompositionBinding(id, {});
+    auto request = bound_player_->BeginCompositionBinding(
+        bound_player_->GetInstanceToken(), id, {});
     bound_player_->SubmitComposition(
         std::move(request), [model = std::move(model)] {
           return CompositionBindingCommitResult{model, {}, {}};

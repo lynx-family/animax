@@ -120,6 +120,13 @@ void AnimaXValueAnimator::Stop() {
   impl_->Stop();
 }
 
+void AnimaXValueAnimator::StopForReuse() {
+  Stop();
+  // Content installed while hidden has not started, so OnShow would autoplay
+  // it.
+  has_on_start_play_ = true;
+}
+
 void AnimaXValueAnimator::SeekToProgress(double progress,
                                          int32_t current_loop_count) {
   impl_->SeekToProgress(progress, current_loop_count);

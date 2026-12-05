@@ -813,11 +813,20 @@ public class AnimaXPlayer implements IAnimaXPlayer {
     }
   }
 
+  // A list reuses this player for another item. Returns false outside
+  // composition mode; otherwise the previous receiver no longer applies.
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean renewCompositionReceiver() {
+    return mPtr != 0 && nativeRenewCompositionReceiver(mPtr);
+  }
+
   private native boolean nativeSetCompositionMode(long player, boolean enabled);
 
   private native ReadableMap nativeGetCompositionReceiverInfo(long player);
 
   private native void nativeCancelPendingCompositionBinding(long player);
+
+  private native boolean nativeRenewCompositionReceiver(long player);
 
   private native void nativeGetMetricsAsync(long player, AnimaXMetricsCallback callback);
 

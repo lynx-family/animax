@@ -20,6 +20,7 @@ struct CompositionBindingState {
   bool valid = true;
   bool mode_locked = false;
   bool composition_mode = false;
+  uint64_t instance_token = 0;
   uint64_t latest_request_id = 0;
   uint64_t installed_id = 0;
   std::weak_ptr<PreloadHost> host;

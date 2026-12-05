@@ -89,7 +89,7 @@ CompositionBindingError AnimaXPlayer::ValidatePlayerReceiver(
   CompositionHostGuard guard;
   {
     std::lock_guard<std::mutex> lock(binding_state_->mutex);
-    if (token != instance_token_) {
+    if (token != binding_state_->instance_token) {
       return {"InstanceMismatch", "The component instance has changed"};
     }
     if (!binding_state_->valid) {
@@ -124,7 +124,8 @@ CompositionBindingError AnimaXPlayer::ValidateCompositionReceiver(
 
 std::shared_ptr<CompositionBindingRequest>
 AnimaXPlayer::BeginCompositionBinding(
-    uint64_t request_id, CompositionBindingRequest::Completion completion) {
+    uint64_t token, uint64_t request_id,
+    CompositionBindingRequest::Completion completion) {
   auto request =
       std::shared_ptr<CompositionBindingRequest>(new CompositionBindingRequest(
           binding_state_, request_id, std::move(completion)));
@@ -134,6 +135,8 @@ AnimaXPlayer::BeginCompositionBinding(
     std::lock_guard<std::mutex> lock(binding_state_->mutex);
     if (!binding_state_->valid) {
       error = {"Destroyed", "The component has been destroyed"};
+    } else if (token != binding_state_->instance_token) {
+      error = {"InstanceMismatch", "The component instance has changed"};
     } else if (request_id == 0 ||
                request_id <= binding_state_->latest_request_id) {
       error = {"Superseded", "A newer binding request has already arrived"};
@@ -155,6 +158,44 @@ AnimaXPlayer::BeginCompositionBinding(
     request->Fail(std::move(error.code), std::move(error.message));
   }
   return request;
+}
+
+bool AnimaXPlayer::RenewCompositionReceiver() {
+  CompositionBindingRequest::Completion completion;
+  {
+    std::lock_guard<std::mutex> lock(binding_state_->mutex);
+    if (!binding_state_->valid || !binding_state_->composition_mode) {
+      return false;
+    }
+    binding_state_->instance_token = next_instance_token.fetch_add(1);
+    // Request IDs are also installation IDs, which filter events. The SDK
+    // numbers the requests of all items from one counter, so the next item's
+    // IDs differ from the previous item's but may be lower.
+    binding_state_->latest_request_id = 0;
+    // Events of the previous item's installation stop here. Its model stays
+    // drawn until the next item binds, as src content does until it reloads.
+    binding_state_->installed_id = 0;
+    // Fail under this lock so that the Renderer cannot commit the request for
+    // the previous item after its receiver is renewed.
+    if (auto pending = binding_state_->pending.lock()) {
+      if (pending->phase_ == CompositionBindingRequest::Phase::kPending) {
+        pending->phase_ = CompositionBindingRequest::Phase::kFailed;
+        completion = std::move(pending->completion_);
+      }
+    }
+  }
+  if (completion) {
+    completion(false, "InstanceMismatch", "The list item was reused");
+  }
+  // With installed_id cleared, the previous item's pauses no longer reach the
+  // Renderer, so pause its audio here. This task runs before the next item's
+  // binding can commit.
+  renderer_actor_->Act([](auto& renderer) { renderer->OnPause(); });
+  // Its frames are no longer drawn either, so stop the clock that requests
+  // them. The next item's installation reaches the controller after this task.
+  controller_actor_->Act(
+      [](auto& controller) { controller->OnReceiverRenewed(); });
+  return true;
 }
 
 void AnimaXPlayer::CancelPendingCompositionBinding() {
@@ -196,7 +237,7 @@ void AnimaXPlayer::CancelCompositionBinding(uint64_t request_id) {
 CompositionBindingError AnimaXPlayer::ValidateCompositionBinding(
     const std::shared_ptr<CompositionBindingRequest>& request,
     const std::shared_ptr<PreloadHost>& owner, float scale) const {
-  auto error = ValidateCompositionReceiver(instance_token_, owner);
+  auto error = ValidateCompositionReceiver(GetInstanceToken(), owner);
   if (!error.IsSuccess()) {
     return error;
   }
@@ -230,6 +271,11 @@ void AnimaXPlayer::SubmitComposition(
   });
 }
 
+uint64_t AnimaXPlayer::GetInstanceToken() const {
+  std::lock_guard<std::mutex> lock(binding_state_->mutex);
+  return binding_state_->instance_token;
+}
+
 bool AnimaXPlayer::IsCurrentInstallation(uint64_t installation_id) const {
   std::lock_guard<std::mutex> lock(binding_state_->mutex);
   return binding_state_->valid &&
@@ -237,8 +283,7 @@ bool AnimaXPlayer::IsCurrentInstallation(uint64_t installation_id) const {
 }
 
 AnimaXPlayer::AnimaXPlayer(AnimaXPlayerBuilder& builder)
-    : instance_token_(next_instance_token.fetch_add(1)),
-      binding_state_(std::make_shared<CompositionBindingState>()),
+    : binding_state_(std::make_shared<CompositionBindingState>()),
       scale_(builder.scale_),
       allow_extensionless_json_(builder.allow_extensionless_json_),
       ability_(builder.ability_),
@@ -246,6 +291,7 @@ AnimaXPlayer::AnimaXPlayer(AnimaXPlayerBuilder& builder)
           builder.disable_playback_on_asset_load_failure_),
       gpu_thread_holder_(
           GetAnimaXGPUThreadHolder(builder.multi_thread_accelerate_)) {
+  binding_state_->instance_token = next_instance_token.fetch_add(1);
   ANIMAX_LOGI("AnimaXPlayer constructor"
               << ", this: " << this);
 }
