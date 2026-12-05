@@ -20,6 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, assign) CGFloat scale;
 
 + (instancetype)contextWithDefaultAbility;  // For client usage
+/// Creates a context for a resource-only pipeline.
++ (instancetype)contextForResourceLoadingWithAbility:(nullable BaseAnimaXAbility *)ability;
 - (instancetype)initWithAbility:(BaseAnimaXAbility *_Nullable)ability NS_DESIGNATED_INITIALIZER;
 
 @end
