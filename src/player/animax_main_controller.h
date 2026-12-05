@@ -61,6 +61,7 @@ class AnimaXMainController {
                                  uint64_t installation_id);
   bool IsCurrentInstallation(uint64_t installation_id) const;
   void OnCompositionInstalled(uint64_t installation_id);
+  void OnReceiverRenewed();
   void NotifyFpsEvent(double fps, int32_t max_drop);
   void NotifyTapEvent(const std::unordered_set<std::string>& hit_layers,
                       uint64_t installation_id = 0);

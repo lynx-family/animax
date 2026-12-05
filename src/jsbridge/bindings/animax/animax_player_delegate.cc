@@ -269,7 +269,8 @@ void AnimaXPlayerDelegate::UpdateComposition(
     });
     return;
   }
-  composition->Bind(std::move(player), request_id, std::move(callback));
+  composition->Bind(std::move(player), instance_token_, request_id,
+                    std::move(callback));
 }
 
 void AnimaXPlayerDelegate::CancelCompositionBinding(

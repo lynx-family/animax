@@ -60,15 +60,24 @@ class ANIMAX_EXPORT AnimaXPlayer
   bool IsCompositionMode() const;
   void SetCompositionHost(std::weak_ptr<PreloadHost> host,
                           CompositionHostGuard guard);
-  uint64_t GetInstanceToken() const { return instance_token_; }
+  uint64_t GetInstanceToken() const;
   std::string GetPlayerID() const;
   CompositionBindingError ValidatePlayerReceiver(
       uint64_t token, const std::shared_ptr<PreloadHost> &owner) const;
   CompositionBindingError ValidateCompositionReceiver(
       uint64_t token, const std::shared_ptr<PreloadHost> &owner) const;
 
+  // The token is the one the caller's receiver was checked against, so a
+  // receiver renewed in between cannot register on the new one.
   std::shared_ptr<CompositionBindingRequest> BeginCompositionBinding(
-      uint64_t request_id, CompositionBindingRequest::Completion completion);
+      uint64_t token, uint64_t request_id,
+      CompositionBindingRequest::Completion completion);
+  // A list reuses this player for another item. Give it a new receiver token so
+  // the previous item's receiver can no longer bind and its unfinished binding
+  // fails, stop the previous installation's events, audio and frame clock, and
+  // restart request IDs for the next item. Returns false outside composition
+  // mode.
+  bool RenewCompositionReceiver();
   // Node removal can precede native destruction. Cancel only an installation
   // still in progress; committed results and the reusable player stay intact.
   void CancelPendingCompositionBinding();
@@ -478,7 +487,6 @@ class ANIMAX_EXPORT AnimaXPlayer
                          std::shared_ptr<CompositionModel> model);
   bool EnableDynamicResourceFeature();
 
-  const uint64_t instance_token_;
   std::shared_ptr<CompositionBindingState> binding_state_;
   float scale_ = 1.f;
   bool allow_extensionless_json_ = false;

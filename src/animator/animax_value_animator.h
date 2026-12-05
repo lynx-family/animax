@@ -45,6 +45,9 @@ class AnimaXValueAnimator final
   void Start();
   void Pause();
   void Stop();
+  // Stop, and keep OnShow from starting or resuming the current content. The
+  // next Start plays as usual.
+  void StopForReuse();
   void SeekToProgress(double progress, int32_t current_loop_count = 0);
   void SeekToFrame(double frame, int32_t current_loop_count = 0);
 

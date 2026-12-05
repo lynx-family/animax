@@ -123,6 +123,10 @@ void AnimaXMainController::OnCompositionInstalled(uint64_t id) {
   }
 }
 
+void AnimaXMainController::OnReceiverRenewed() {
+  value_animator_->StopForReuse();
+}
+
 void AnimaXMainController::NotifyFpsEvent(double fps, int32_t max_drop) {
   event_dispatcher_->NotifyFps(GetCurrentFrame(), max_drop, fps);
 }

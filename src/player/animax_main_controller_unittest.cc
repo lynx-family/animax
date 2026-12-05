@@ -128,7 +128,8 @@ class AnimaXMainControllerTest : public ::testing::Test {
     auto completed = std::make_shared<std::promise<bool>>();
     auto result = completed->get_future();
     auto request = player_->BeginCompositionBinding(
-        id, [completed](bool success, std::string, std::string) {
+        player_->GetInstanceToken(), id,
+        [completed](bool success, std::string, std::string) {
           completed->set_value(success);
         });
     auto model = std::make_shared<CompositionModel>(1.0f);
@@ -434,8 +435,8 @@ TEST_F(AnimaXMainControllerTest,
   ASSERT_TRUE(player_->SetCompositionMode(true));
   StrictMock<::testing::MockFunction<void(bool, std::string, std::string)>>
       completion;
-  auto request =
-      player_->BeginCompositionBinding(2, completion.AsStdFunction());
+  auto request = player_->BeginCompositionBinding(
+      player_->GetInstanceToken(), 2, completion.AsStdFunction());
   ASSERT_TRUE(request->IsPending());
   EXPECT_EQ(2u, request->Id());
 
@@ -455,14 +456,14 @@ TEST_F(AnimaXMainControllerTest,
   ASSERT_TRUE(player_->SetCompositionMode(true));
   StrictMock<::testing::MockFunction<void(bool, std::string, std::string)>>
       first_completion, second_completion, retry_completion;
-  auto first =
-      player_->BeginCompositionBinding(1, first_completion.AsStdFunction());
+  auto first = player_->BeginCompositionBinding(
+      player_->GetInstanceToken(), 1, first_completion.AsStdFunction());
   ASSERT_TRUE(first->IsPending());
 
   EXPECT_CALL(first_completion, Call(false, "Superseded", ::testing::_))
       .Times(1);
-  auto second =
-      player_->BeginCompositionBinding(2, second_completion.AsStdFunction());
+  auto second = player_->BeginCompositionBinding(
+      player_->GetInstanceToken(), 2, second_completion.AsStdFunction());
   EXPECT_FALSE(first->IsPending());
   ASSERT_TRUE(second->IsPending());
 
@@ -471,13 +472,50 @@ TEST_F(AnimaXMainControllerTest,
   player_->CancelPendingCompositionBinding();
   EXPECT_FALSE(second->IsPending());
 
-  auto retry =
-      player_->BeginCompositionBinding(3, retry_completion.AsStdFunction());
+  auto retry = player_->BeginCompositionBinding(
+      player_->GetInstanceToken(), 3, retry_completion.AsStdFunction());
   ASSERT_TRUE(retry->IsPending());
   EXPECT_CALL(retry_completion, Call(false, "Destroyed", ::testing::_))
       .Times(1);
   player_->Destroy();
   EXPECT_FALSE(retry->IsPending());
+}
+
+TEST_F(AnimaXMainControllerTest, RenewedReceiverStartsAnotherBinding) {
+  EXPECT_FALSE(player_->RenewCompositionReceiver());
+  ASSERT_TRUE(UseCompositionHost());
+  ASSERT_TRUE(InstallComposition(42));
+  const uint64_t old_token = player_->GetInstanceToken();
+  StrictMock<::testing::MockFunction<void(bool, std::string, std::string)>>
+      pending_completion, stale_completion, next_completion;
+  auto pending = player_->BeginCompositionBinding(
+      old_token, 43, pending_completion.AsStdFunction());
+  ASSERT_TRUE(pending->IsPending());
+
+  EXPECT_CALL(pending_completion, Call(false, "InstanceMismatch", ::testing::_))
+      .Times(1);
+  ASSERT_TRUE(player_->RenewCompositionReceiver());
+  EXPECT_FALSE(pending->IsPending());
+  const uint64_t new_token = player_->GetInstanceToken();
+  EXPECT_NE(old_token, new_token);
+  EXPECT_FALSE(player_->IsCurrentInstallation(42));
+  EXPECT_EQ("InstanceMismatch",
+            player_->ValidatePlayerReceiver(old_token, nullptr).code);
+
+  // The previous item's receiver cannot register on the renewed player.
+  EXPECT_CALL(stale_completion, Call(false, "InstanceMismatch", ::testing::_))
+      .Times(1);
+  auto stale = player_->BeginCompositionBinding(
+      old_token, 44, stale_completion.AsStdFunction());
+  EXPECT_FALSE(stale->IsPending());
+
+  // The next item's request IDs may be lower than the previous item's.
+  auto next = player_->BeginCompositionBinding(new_token, 1,
+                                               next_completion.AsStdFunction());
+  EXPECT_TRUE(next->IsPending());
+  EXPECT_CALL(next_completion, Call(false, "Destroyed", ::testing::_)).Times(1);
+  player_->Destroy();
+  EXPECT_FALSE(player_->RenewCompositionReceiver());
 }
 
 TEST_F(AnimaXMainControllerTest,

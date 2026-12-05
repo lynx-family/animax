@@ -100,7 +100,8 @@ class Composition : public PreloadedResource {
                      std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
   // Called only by a checked receiver on this Composition's Env. The Player
   // registers the request immediately; preparation and transfer share the FIFO.
-  void Bind(std::shared_ptr<AnimaXPlayer> player, uint64_t request_id,
+  void Bind(std::shared_ptr<AnimaXPlayer> player, uint64_t token,
+            uint64_t request_id,
             std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
   void Dispose() override;
 
