@@ -148,6 +148,33 @@
   [self waitForExpectationsWithTimeout:5 handler:nil];
 }
 
+- (void)testDownloadToLocal_AddsMP4ExtensionToVideoURLWithoutSuffix {
+  using namespace lynx::animax;
+  NSString *url = @"https://example.com/video/123/?signature=abc";
+  auto *response = [AnimaXLoaderResponse responseWithPayload:self.txtData];
+  OCMExpect([self.mockLoader
+      handleRequest:[OCMArg checkWithBlock:^BOOL(AnimaXLoaderRequest *request) {
+        return [request.url isEqualToString:url];
+      }]
+         completion:([OCMArg invokeBlockWithArgs:response, nil])]);
+
+  auto wrapper = LoaderWrapperIOS::Make<LoaderWrapperIOS>(self.mockLoader);
+  auto uri = std::string{url.UTF8String};
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Video cache path"];
+  wrapper->Load(ResourceRequest{.type = ResourceRequestType::kDownloadToLocal,
+                                .uri_info = UriInfo{.scheme = ParseUriScheme(uri),
+                                                    .content_type = UriInfo::ContentType::kVideo,
+                                                    .uri = uri}},
+                [expectation](TransformRequestIOS result, LoaderError error) {
+                  XCTAssertFalse(!!error);
+                  const auto &path = result.default_file_path_for_ns_data_file_path_conversion;
+                  NSString *file_path = [NSString stringWithUTF8String:path.c_str()];
+                  XCTAssertEqualObjects(file_path.pathExtension, @"mp4");
+                  [expectation fulfill];
+                });
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
 - (void)testLoadRawData_nilResponse {
   using namespace lynx::animax;
   auto wrapper = LoaderWrapperIOS::Make<LoaderWrapperIOS>(self.mockLoader);

@@ -73,8 +73,9 @@ TransformRequestIOS AnimaXLoaderResponseToTransformRequestIOS(ResourceRequest re
     }
     case ResourceRequestType::kDownloadToLocal: {
       transform_request.output_type = ResourcePayloadType::kFilePath;
+      const bool is_video = request.uri_info.content_type == UriInfo::ContentType::kVideo;
       transform_request.default_file_path_for_ns_data_file_path_conversion =
-          GetTempFilePathForUrl(request.uri_info.uri);
+          GetTempFilePathForUrl(request.uri_info.uri, is_video ? "mp4" : "");
       break;
     }
     default:

@@ -281,7 +281,7 @@ std::string EnsureCacheDirectory() {
   return std::string(cache_directory_ptr);
 }
 
-std::string GetTempFilePathForUrl(const std::string& url) {
+std::string GetTempFilePathForUrl(const std::string& url, const std::string& fallback_extension) {
   NSString* ns_url_string = [NSString stringWithUTF8String:url.c_str()];
   if (!ns_url_string) {
     return std::string{};
@@ -291,6 +291,8 @@ std::string GetTempFilePathForUrl(const std::string& url) {
   std::string path_extension;
   if ([ns_path_extension length] > 0) {
     path_extension = "." + std::string{[ns_path_extension UTF8String]};
+  } else if (!fallback_extension.empty()) {
+    path_extension = "." + fallback_extension;
   }
 
   const auto cache_dir = EnsureCacheDirectory();
