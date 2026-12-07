@@ -6,6 +6,7 @@
 #import <AnimaX/AnimaXLoaderResponse+Internal.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
+#include "src/resource/resource_loader/ios/resource_util.h"
 #include "src/resource/uri/uri_util.h"
 
 @interface loader_wrapper_ios_unittest : XCTestCase
@@ -173,6 +174,52 @@
   XCTAssertTrue(cache_by_content("https://example.com/a.zip", UriInfo::ContentType::kZip, true));
   XCTAssertFalse(cache_by_content("https://example.com/a.mp4", UriInfo::ContentType::kVideo, true));
   XCTAssertFalse(cache_by_content("https://example.com/a.zip", UriInfo::ContentType::kZip, false));
+}
+
+- (void)testDownloadToLocal_SelectsCacheFileExtension {
+  using namespace lynx::animax;
+  const struct {
+    NSString *url;
+    UriInfo::ContentType content_type;
+    NSString *expected_extension;
+  } test_cases[] = {
+      {@"https://example.com/video/123/?signature=abc", UriInfo::ContentType::kVideo, @"mp4"},
+      {@"https://example.com/video/clip.mov?signature=abc", UriInfo::ContentType::kVideo, @"mov"},
+      {@"https://example.com/archive/123/?signature=abc", UriInfo::ContentType::kZip, @""},
+  };
+  auto *response = [AnimaXLoaderResponse responseWithPayload:self.txtData];
+  auto wrapper = LoaderWrapperIOS::Make<LoaderWrapperIOS>(self.mockLoader);
+  for (const auto &test_case : test_cases) {
+    NSString *url = test_case.url;
+    NSString *expected_extension = test_case.expected_extension;
+    OCMExpect([self.mockLoader
+        handleRequest:[OCMArg checkWithBlock:^BOOL(AnimaXLoaderRequest *request) {
+          return [request.url isEqualToString:url];
+        }]
+           completion:([OCMArg invokeBlockWithArgs:response, nil])]);
+
+    const auto uri = std::string{url.UTF8String};
+    XCTestExpectation *expectation = [self expectationWithDescription:url];
+    wrapper->Load(
+        ResourceRequest{.type = ResourceRequestType::kDownloadToLocal,
+                        .uri_info = UriInfo{.scheme = ParseUriScheme(uri),
+                                            .content_type = test_case.content_type,
+                                            .uri = uri}},
+        [expectation, url, expected_extension](TransformRequestIOS result, LoaderError error) {
+          XCTAssertFalse(!!error, @"%@", url);
+          const auto &path = result.default_file_path_for_ns_data_file_path_conversion;
+          XCTAssertFalse(path.empty(), @"%@", url);
+          NSString *url_path = [NSString stringWithUTF8String:path.c_str()];
+          XCTAssertEqualObjects(url_path.pathExtension, expected_extension, @"%@", url);
+
+          const auto preload_path = GetTempFilePathForData(result.input, path);
+          XCTAssertFalse(preload_path.empty(), @"%@", url);
+          NSString *content_path = [NSString stringWithUTF8String:preload_path.c_str()];
+          XCTAssertEqualObjects(content_path.pathExtension, expected_extension, @"%@", url);
+          [expectation fulfill];
+        });
+  }
+  [self waitForExpectationsWithTimeout:5 handler:nil];
 }
 
 - (void)testLoadRawData_nilResponse {
