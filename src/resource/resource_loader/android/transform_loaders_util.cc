@@ -4,7 +4,9 @@
 
 #include "src/resource/resource_loader/android/transform_loaders_util.h"
 
-#include "base/include/platform/android/jni_convert_helper.h"
+#include <cstdlib>
+
+#include "src/base/log/log.h"
 
 namespace lynx {
 namespace animax {
@@ -13,16 +15,21 @@ std::unique_ptr<lynx::animax::RawData> JavaByteArrayToRawData(JNIEnv* env,
   if (!data) {
     return nullptr;
   }
-  auto bytes =
-      lynx::base::android::JNIConvertHelper::ConvertJavaBinary(env, data);
-  auto* bytes_ptr = new decltype(bytes){std::move(bytes)};
-
+  const jsize length = env->GetArrayLength(data);
+  if (length <= 0) {
+    return lynx::animax::RawData::MakeRawData(nullptr, 0, nullptr, nullptr);
+  }
+  // A large contiguous buffer may be unavailable in a 32-bit process, so report
+  // the failure to the caller instead of throwing std::bad_alloc.
+  void* bytes = std::malloc(static_cast<size_t>(length));
+  if (bytes == nullptr) {
+    ANIMAX_LOGE("Failed to allocate " << length << " bytes for raw data.");
+    return nullptr;
+  }
+  env->GetByteArrayRegion(data, 0, length, static_cast<jbyte*>(bytes));
   return lynx::animax::RawData::MakeRawData(
-      bytes_ptr->data(), bytes_ptr->size(),
-      [](const void* bytes_ptr) {
-        delete static_cast<decltype(bytes)*>(const_cast<void*>(bytes_ptr));
-      },
-      bytes_ptr);
+      bytes, static_cast<size_t>(length),
+      [](const void* ptr) { std::free(const_cast<void*>(ptr)); }, bytes);
 }
 }  // namespace animax
 }  // namespace lynx

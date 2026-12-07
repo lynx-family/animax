@@ -12,7 +12,6 @@
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "base/include/platform/android/jni_utils.h"
 #include "include/resource/bitmap.h"
-#include "include/resource/raw_data.h"
 #include "platform/android/animax_android/src/main/jni/gen/AnimaXResourceLoader_jni.h"
 #include "platform/android/animax_android/src/main/jni/gen/AnimaXResourceLoader_register_jni.h"
 #include "src/base/log/log.h"
@@ -26,26 +25,6 @@ bool RegisterJNIForAnimaXResourceLoader(JNIEnv* env) {
 }
 }  // namespace jni
 }  // namespace animax
-
-namespace {
-
-std::unique_ptr<lynx::animax::RawData> JavaByteArrayToRawData(JNIEnv* env,
-                                                              jbyteArray data) {
-  if (!data) {
-    return nullptr;
-  }
-  auto bytes =
-      lynx::base::android::JNIConvertHelper::ConvertJavaBinary(env, data);
-  auto* bytes_ptr = new decltype(bytes){std::move(bytes)};
-  return lynx::animax::RawData::MakeRawData(
-      bytes_ptr->data(), bytes_ptr->size(),
-      [](const void* bytes_ptr) {
-        delete static_cast<decltype(bytes)*>(const_cast<void*>(bytes_ptr));
-      },
-      bytes_ptr);
-}
-
-}  // namespace
 
 namespace lynx {
 namespace animax {
