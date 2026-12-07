@@ -6,6 +6,7 @@
 #define ANIMAX_SRC_RESOURCE_RESOURCE_LOADER_IOS_RESOURCE_UTIL_H_
 
 #include <memory>
+#include <string>
 #include "base/include/closure.h"
 #include "include/resource/bitmap.h"
 #include "include/resource/raw_data.h"
@@ -15,7 +16,8 @@ namespace animax {
 
 bool TryCreateDirectory(NSString* directory);
 std::string EnsureCacheDirectory();
-std::string GetTempFilePathForUrl(const std::string& url);
+std::string GetTempFilePathForUrl(const std::string& url,
+                                  const std::string& fallback_extension = "");
 
 bool DeviceHasIOS17IndexedPNGDecodingBug();
 std::unique_ptr<Bitmap> NSDataToBitmap(NSData* data);
