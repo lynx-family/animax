@@ -282,6 +282,24 @@ TEST_F(AndroidTransformLoadersTest, InvalidJByteArrayToNativeRawData) {
             future.wait_for(std::chrono::seconds(1)));
 }
 
+TEST_F(AndroidTransformLoadersTest, JavaByteArrayToRawDataCopiesBytes) {
+  JNIEnv* env = lynx::base::android::AttachCurrentThread();
+  auto raw_data = JavaByteArrayToRawData(env, MakeJByteArray());
+  ASSERT_NE(raw_data, nullptr);
+  ASSERT_EQ(raw_data->Length(), kLengthByteArray);
+  const auto* bytes = static_cast<const uint8_t*>(raw_data->Data());
+  for (size_t i = 0; i < kLengthByteArray; i++) {
+    EXPECT_EQ(bytes[i], static_cast<uint8_t>(i));
+  }
+}
+
+TEST_F(AndroidTransformLoadersTest, EmptyJavaByteArrayToRawData) {
+  JNIEnv* env = lynx::base::android::AttachCurrentThread();
+  auto raw_data = JavaByteArrayToRawData(env, env->NewByteArray(0));
+  ASSERT_NE(raw_data, nullptr);
+  EXPECT_EQ(raw_data->Length(), 0u);
+}
+
 jbyteArray ReadJByteArrayFromFile(std::string file_path) {
   JNIEnv* env = lynx::base::android::AttachCurrentThread();
   // Open the file in binary mode

@@ -122,12 +122,20 @@ void JStringToNativeRawDataTransformLoader::Load(
     callback(TransformResponseAndroid{},
              LoaderError{.code = kInvalidFilePath,
                          .message = "Failed to read the file."});
-  } else {
-    callback(
-        TransformResponseAndroid{.payload = MakeRawDataResourcePayload(
-                                     JavaByteArrayToRawData(env, res.Get()))},
-        LoaderError{});
+    return;
   }
+
+  auto raw_data = JavaByteArrayToRawData(env, res.Get());
+  if (!raw_data) {
+    callback(
+        TransformResponseAndroid{},
+        LoaderError{.code = kInvalidRawData,
+                    .message = "Failed to convert a byte array to raw data."});
+    return;
+  }
+  callback(TransformResponseAndroid{.payload = MakeRawDataResourcePayload(
+                                        std::move(raw_data))},
+           LoaderError{});
 }
 
 void JStringToNativeStringTransformLoader::Load(
