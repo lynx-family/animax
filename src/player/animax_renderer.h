@@ -184,6 +184,7 @@ class AnimaXRenderer : public MetricsDataSource {
   bool disable_render_in_background_ = false;
   std::atomic<bool> is_destroyed_ = false;
   std::atomic<bool> is_in_background_ = false;
+  bool memory_usage_dirty_ = false;
 
   double latest_progress_ = 0;
   bool has_pending_layer_frame_ = false;

@@ -133,8 +133,13 @@ void AnimaXRenderer::UpdateSurfaceInternal(
     return;
   }
 
-  width_ = surface->Width();
-  height_ = surface->Height();
+  const float width = surface->Width();
+  const float height = surface->Height();
+  if (width_ != width || height_ != height) {
+    memory_usage_dirty_ = true;
+  }
+  width_ = width;
+  height_ = height;
   surface_ = std::move(surface);
   ANIMAX_LOGI("AnimaXRenderer UpdateSurfaceInternal"
               << ", surface: " << surface_);
@@ -262,6 +267,7 @@ void AnimaXRenderer::UpdateComposition(
   canvas_matrix_.reset();
   has_rendered_first_frame_ = false;
   model_ = std::move(model);
+  memory_usage_dirty_ = true;
   latest_progress_ = 0;
   has_pending_layer_frame_ = false;
   StartAnimationIfNeeded();
@@ -313,6 +319,7 @@ void AnimaXRenderer::SubmitComposition(
         old_layer = std::move(layer_);
         old_layer_model = std::move(layer_model_);
         model_ = std::move(result.model);
+        memory_usage_dirty_ = true;
         state->installed_id = request->id_;
         installation_id_ = request->id_;
         installed_model_initialized_ = false;
@@ -937,10 +944,12 @@ void AnimaXRenderer::ResizeCanvas(Canvas& canvas) {
       break;
   }
 
-  if (scale_factor_x_ != scale_factor_x || scale_factor_y_ != scale_factor_y) {
+  if (memory_usage_dirty_ || scale_factor_x_ != scale_factor_x ||
+      scale_factor_y_ != scale_factor_y) {
     scale_factor_x_ = scale_factor_x;
     scale_factor_y_ = scale_factor_y;
     UpdateEstimatedMemoryUsage();
+    memory_usage_dirty_ = false;
   }
 
   // Default to center alignment

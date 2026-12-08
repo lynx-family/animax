@@ -228,17 +228,11 @@ MemoryUsageInfo MemoryCalculator::CalculateMemoryUsage(
     }
   });
 
-  double final_view_width = params.view_width;
-  double final_view_height = params.view_height;
-
-  if (final_view_width <= 0 || final_view_height <= 0) {
-    final_view_width = params.model->GetBounds().GetWidth();
-    final_view_height = params.model->GetBounds().GetHeight();
-  }
-
   info.mask_matte_memory = CalculateMaskMatteMemory(params);
+  // TODO: Exclude the per-instance screen buffer estimate for Clay Skity when
+  // Clay starts accounting for the page output surface buffers.
   info.screen_buffer_memory =
-      CalculateScreenBufferMemory(final_view_width, final_view_height);
+      CalculateScreenBufferMemory(params.view_width, params.view_height);
 
   info.total_memory = info.image_memory + info.video_texture_memory +
                       info.video_cache_memory + info.mask_matte_memory +

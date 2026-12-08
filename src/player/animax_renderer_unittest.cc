@@ -18,6 +18,7 @@
 #include "base/include/lynx_actor.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "include/player/animax_fit_position.h"
 #include "include/player/animax_player.h"
 #include "include/player/animax_player_builder.h"
 #include "include/player/animax_surface.h"
@@ -26,6 +27,7 @@
 #include "skity/graphic/bitmap.hpp"
 #include "skity/render/canvas.hpp"
 #include "src/base/thread/task_runner.h"
+#include "src/base/util/memory_calculator.h"
 #include "src/layer/composition_layer.h"
 #include "src/model/composition_model.h"
 #include "src/model/text/font_character_model.h"
@@ -36,6 +38,7 @@
 #include "src/player/layer_query.h"
 #include "src/player/vsync_dispatcher.h"
 #include "src/render/canvas.h"
+#include "src/resource/asset/image_asset.h"
 
 using namespace lynx::animax;
 
@@ -857,10 +860,12 @@ constexpr char kLayerAnimationComposition[] = R"({
 
 class LayerAnimationSurface : public AnimaXSurface {
  public:
-  explicit LayerAnimationSurface(int& frames)
-      : AnimaXSurface(64, 64),
+  explicit LayerAnimationSurface(int& frames, int32_t width = 64,
+                                 int32_t height = 64)
+      : AnimaXSurface(width, height),
+        bitmap_(width, height),
         skity_canvas_(skity::Canvas::MakeSoftwareCanvas(&bitmap_)),
-        canvas_(skity_canvas_.get(), 64, 64, nullptr),
+        canvas_(skity_canvas_.get(), width, height, nullptr),
         frames_(frames) {}
 
   void Flush() override { ++frames_; }
@@ -880,11 +885,103 @@ class LayerAnimationSurface : public AnimaXSurface {
   int canvas_requests = 0;
 
  private:
-  skity::Bitmap bitmap_{64, 64};
+  skity::Bitmap bitmap_;
   std::unique_ptr<skity::Canvas> skity_canvas_;
   lynx::animax::Canvas canvas_;
   int& frames_;
 };
+
+class AnimaXRendererMemoryTest : public testing::Test {
+ protected:
+  static constexpr int32_t kSize = 64;
+
+  void SetUp() override {
+    player_ = AnimaXPlayerBuilder().SetScale(1.0f).Build();
+    context_ = std::make_shared<AnimaXPlayerContext>();
+    context_->weak_player = player_;
+    renderer_.Init(context_);
+    renderer_.SetObjectFit(ObjectFit::kContain);
+    renderer_.CreateSurface([this] {
+      return std::make_unique<LayerAnimationSurface>(frames_, kSize, kSize);
+    });
+  }
+
+  void TearDown() override {
+    renderer_.Destroy();
+    player_->Destroy();
+    EXPECT_TRUE(WaitForRenderer(*player_));
+  }
+
+  static std::shared_ptr<CompositionModel> MakeModel() {
+    auto model = std::make_shared<CompositionModel>(1.0f);
+    model->Init(std::make_unique<RectF>(0, 0, kSize, kSize), 0.f, 60.f, 30.f,
+                false);
+    return model;
+  }
+
+  int64_t RenderAndReadEstimate() {
+    renderer_.Render(0.0);
+    return player_->GetEstimatedMemoryUsage();
+  }
+
+  std::shared_ptr<AnimaXPlayer> player_;
+  std::shared_ptr<AnimaXPlayerContext> context_;
+  int frames_ = 0;
+  AnimaXRenderer renderer_{std::weak_ptr<AnimaXPlaybackEventHandler>{}};
+};
+
+TEST_F(AnimaXRendererMemoryTest,
+       RefreshesEstimateWhenImageSizeChangesAtSameScale) {
+  constexpr int32_t kSmallImageSize = 32;
+  constexpr int32_t kLargeImageSize = 1024;
+  constexpr int64_t kExpectedDelta =
+      (kLargeImageSize * kLargeImageSize - kSmallImageSize * kSmallImageSize) *
+      MemoryConfig::kBytesPerPixel;
+
+  const auto render_with_image = [this](int32_t image_size) {
+    auto model = MakeModel();
+    ImageAssetModel image;
+    image.width = image_size;
+    image.height = image_size;
+    image.id = "image";
+    model->GetImages().emplace(image.id, std::make_shared<ImageAsset>(image));
+    renderer_.UpdateComposition(0, std::move(model));
+    return RenderAndReadEstimate();
+  };
+
+  const int64_t small = render_with_image(kSmallImageSize);
+  const int64_t large = render_with_image(kLargeImageSize);
+  const int64_t small_again = render_with_image(kSmallImageSize);
+  EXPECT_EQ(3, frames_);
+  EXPECT_GT(small, 0);
+  EXPECT_EQ(kExpectedDelta, large - small);
+  EXPECT_EQ(small, small_again);
+}
+
+TEST_F(AnimaXRendererMemoryTest,
+       RefreshesEstimateWhenSurfaceSizeChangesAtSameScale) {
+  constexpr int32_t kWideWidth = 128;
+  constexpr int64_t kExpectedDelta = (kWideWidth - kSize) * kSize *
+                                     MemoryConfig::kBytesPerPixel *
+                                     MemoryConfig::kScreenBufferCount;
+
+  // Keep the height fixed so contain uses the same scale for all three frames.
+  renderer_.UpdateComposition(0, MakeModel());
+  const auto resize_and_render = [this](int32_t width) {
+    renderer_.UpdateSurface([this, width](std::unique_ptr<AnimaXSurface>) {
+      return std::make_unique<LayerAnimationSurface>(frames_, width, kSize);
+    });
+    return RenderAndReadEstimate();
+  };
+
+  const int64_t initial = RenderAndReadEstimate();
+  const int64_t wider = resize_and_render(kWideWidth);
+  const int64_t restored = resize_and_render(kSize);
+  EXPECT_EQ(3, frames_);
+  EXPECT_GT(initial, 0);
+  EXPECT_EQ(kExpectedDelta, wider - initial);
+  EXPECT_EQ(initial, restored);
+}
 
 class AnimaXLayerAnimationTest : public testing::Test {
  protected:
