@@ -134,7 +134,9 @@ int UnzipUtil::Decompress(const std::vector<char>& compressed_data,
 
 // Unzip the specified ZIP file to the target directory
 UnzipResult UnzipUtil::Unzip(const std::string& src_path,
-                             const std::string& target_path) {
+                             const std::string& target_path,
+                             bool (*check_entry)(std::string&),
+                             size_t output_limit) {
   std::ifstream file(src_path, std::ios::binary);
   if (!file.is_open()) {
     ANIMAX_LOGE("Failed to open file: " << src_path);
@@ -200,7 +202,10 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
     // Skip extra field
     offset += extra_field_length;
 
+    if (check_entry && !check_entry(file_name)) return UnzipResult::kFailed;
     std::string full_path = target_path + kPathSeparator + file_name;
+    if (full_path.size() >= output_limit)
+      return UnzipResult::kOutputPathTooLong;
     if (file_name.back() == kPathSeparator[0]) {
       // Directory
       if (!CreateDirectories(full_path)) {

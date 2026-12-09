@@ -95,6 +95,9 @@ struct MainResourceUriInfo {
    * The URI for the main resource (Lottie JSON or AlhpaVideo zip)
    */
   std::string main_uri{};
+  // Original ZIP directory for references outside a relocated package.
+  // Empty when extraction uses the original layout.
+  std::string zip_parent{};
 };
 
 }  // namespace animax

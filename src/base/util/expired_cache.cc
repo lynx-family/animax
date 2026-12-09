@@ -253,7 +253,7 @@ bool Sweep(const std::string& app_cache, int64_t start_ms, int64_t now_ms,
     return false;
   auto system_cache = OpenDir(AT_FDCWD, app_cache.c_str());
   if (!system_cache) return false;
-  const char* owned = layout == Layout::kIOS ? kIOSCacheDirectory : "animax";
+  const char* owned = OwnedDirectory(layout);
   const char* group = layout == Layout::kIOS ? kIOSPackages : kScratch;
   auto base = OpenDir(dirfd(system_cache.get()), owned);
   if (!base) return false;

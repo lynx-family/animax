@@ -20,11 +20,27 @@ using Enabled = std::function<bool()>;
 // files.
 using Commit = std::function<void(const std::function<void()>&, bool try_only)>;
 
-enum class Layout { kDefault, kIOS };
+enum class Layout { kDefault, kIOS, kHarmonyLynx, kHarmonyNative };
 inline constexpr char kIOSCacheDirectory[] = "com.bytedance.animax.caches";
 inline constexpr char kIOSPackages[] = "animax_unzip_result_";
 
-// Only the SDK-owned child of the supplied app cache directory is eligible.
+// Harmony libraries each link a copy of the core and have separate locks.
+// Give them disjoint package roots under the application's animax directory.
+inline constexpr const char* OwnedDirectory(Layout layout) {
+  switch (layout) {
+    case Layout::kIOS:
+      return kIOSCacheDirectory;
+    case Layout::kHarmonyLynx:
+      return ".sdk-unzip-lynx-v1";
+    case Layout::kHarmonyNative:
+      return ".sdk-unzip-native-v1";
+    case Layout::kDefault:
+      return "animax";
+  }
+}
+
+// Only the SDK-owned child of the supplied directory is eligible.
+// Harmony passes cacheDir/animax, other platforms pass the app cache root.
 // Returns true after a complete traversal. Busy or recent entries may be kept.
 bool Sweep(const std::string& app_cache, int64_t start_ms, int64_t now_ms,
            const Enabled& enabled, const Commit& commit,

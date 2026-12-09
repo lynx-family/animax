@@ -16,6 +16,7 @@ class ANIMAX_EXPORT UnzipLoaderHarmony
     : public Loader<UnzipRequest, UnzipResponse> {
  public:
   UnzipLoaderHarmony();
+  explicit UnzipLoaderHarmony(bool migrate);
   ~UnzipLoaderHarmony() override = default;
   void Load(UnzipRequest, CallbackType callback) override;
 

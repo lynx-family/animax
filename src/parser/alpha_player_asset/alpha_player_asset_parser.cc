@@ -33,6 +33,7 @@ bool ParseRect(std::array<int32_t, 4> &rect, const rapidjson::Value &value) {
   const auto &array = value.GetArray();
   int32_t index = 0;
   for (auto it = array.Begin(); it != array.End() && index < 4; ++it, ++index) {
+    if (!it->IsInt()) return false;
     rect[index] = it->GetInt();
   }
   return (4 == index);
@@ -192,7 +193,8 @@ void AddAudioLayer(const std::shared_ptr<lynx::animax::CompositionModel> &model,
 
 std::shared_ptr<lynx::animax::CompositionModel> ParseAsset(
     const std::string &unzip_path, const float scale,
-    const rapidjson::Value &value, bool enable_audio) {
+    const rapidjson::Value &value, bool enable_audio,
+    const std::string &zip_parent) {
   if (!value.IsObject()) {
     return nullptr;
   }
@@ -207,8 +209,12 @@ std::shared_ptr<lynx::animax::CompositionModel> ParseAsset(
   for (auto it = object.MemberBegin(); it != object.MemberEnd(); ++it) {
     const auto &key = it->name.GetString();
     if (strcmp(key, "path") == 0) {
-      video_path =
-          unzip_path + lynx::animax::kPathSeparator + it->value.GetString();
+      if (!it->value.IsString()) return nullptr;
+      video_path = zip_parent.empty()
+                       ? unzip_path + lynx::animax::kPathSeparator +
+                             it->value.GetString()
+                       : lynx::animax::ResolveZipAssetPath(
+                             unzip_path, it->value.GetString(), zip_parent);
     } else if (strcmp(key, "aFrame") == 0) {
       if (!ParseRect(alpha_frame, it->value)) {
         return nullptr;
@@ -256,7 +262,8 @@ namespace lynx {
 namespace animax {
 
 std::shared_ptr<const AlphaPlayerConfig> AlphaPlayerAssetParser::ParseConfig(
-    const std::string &unzip_path, const char *config, size_t length) {
+    const std::string &unzip_path, const char *config, size_t length,
+    const std::string &zip_parent) {
   if (!config || length == 0) {
     return nullptr;
   }
@@ -277,9 +284,10 @@ std::shared_ptr<const AlphaPlayerConfig> AlphaPlayerAssetParser::ParseConfig(
   }
 
   auto result = std::make_shared<AlphaPlayerConfig>();
-  result->video_path = ConcatFilePaths(
+  result->video_path = ResolveZipAssetPath(
       unzip_path,
-      std::string(path->value.GetString(), path->value.GetStringLength()));
+      std::string(path->value.GetString(), path->value.GetStringLength()),
+      zip_parent);
   const auto rgb_frame = asset.FindMember("rgbFrame");
   if (rgb_frame != asset.MemberEnd() &&
       !ParseConfigRect(result->rgb_frame, rgb_frame->value)) {
@@ -333,7 +341,7 @@ AlphaPlayerAssetParser::BuildFromPreparedVideo(
 
 std::shared_ptr<CompositionModel> AlphaPlayerAssetParser::Parse(
     const std::string &unzip_path, const char *config, size_t length,
-    float scale, bool enable_audio) {
+    float scale, bool enable_audio, const std::string &zip_parent) {
   rapidjson::Document document;
   document.Parse(config, length);
   if (document.HasParseError()) {
@@ -348,7 +356,7 @@ std::shared_ptr<CompositionModel> AlphaPlayerAssetParser::Parse(
   for (auto it = document.MemberBegin(); it != document.MemberEnd(); ++it) {
     const auto &key = it->name.GetString();
     if (strcmp(key, "portrait") == 0) {
-      return ParseAsset(unzip_path, scale, it->value, enable_audio);
+      return ParseAsset(unzip_path, scale, it->value, enable_audio, zip_parent);
     }
   }
   ANIMAX_LOGE("there isn't 'portrait' in config.json");

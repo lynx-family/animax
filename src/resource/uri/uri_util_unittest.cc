@@ -490,3 +490,16 @@ TEST_F(UriInfoFromImageAssetTest, FileSchemeWithSpecifiedImageFolder) {
             "file:///home/user/data/docs/document.png");
   EXPECT_EQ(result_empty_folder.scheme, UriInfo::Scheme::kFile);
 }
+
+TEST(UriUtilTest, RelocatedZipKeepsRelativeAssetOrigins) {
+  const std::string package = "/cache/animax/package";
+  const std::string source = "/mall/assets";
+  EXPECT_EQ(package + "/images/logo.png",
+            ResolveZipAssetPath(package, "images/logo.png", source));
+  EXPECT_EQ(source + "/intro.mp4",
+            ResolveZipAssetPath(package, "../intro.mp4", source));
+  EXPECT_EQ(source + "/jingle.mp3",
+            ResolveZipAssetPath(package, "sounds/../../jingle.mp3", source));
+  EXPECT_EQ(package + "/../intro.mp4",
+            ResolveZipAssetPath(package, "../intro.mp4", {}));
+}
