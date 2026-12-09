@@ -135,6 +135,9 @@ public class AnimaX {
     if (mAppContext == null && appContext != null) {
       mAppContext = appContext;
       DeviceUtil.initDeviceLowDensity(getDensity());
+      AnimaXAppStatusManager manager = AnimaXAppStatusManager.getInstance();
+      manager.registerAppSwitchListener(AnimaXZipCache.APP_STATUS_LISTENER);
+      manager.init(appContext);
     }
   }
 

@@ -126,11 +126,14 @@ final class UrlZipExtractor {
   private static boolean repairAndRefresh(File staging, File directory,
       Map<String, ZipEntry> entries) throws IOException, ErrnoException {
     // Serialize the first touch with the cache cleaner's final check and rename.
-    synchronized (AnimaXResourceLoader.class) {
+    AnimaXResourceLoader.PACKAGE_LOCK.lock();
+    try {
       if (!OsConstants.S_ISDIR(Os.lstat(directory.getPath()).st_mode)
           || !directory.setLastModified(System.currentTimeMillis())) {
         return false;
       }
+    } finally {
+      AnimaXResourceLoader.PACKAGE_LOCK.unlock();
     }
     Set<File> paths = new HashSet<>();
     paths.add(directory);

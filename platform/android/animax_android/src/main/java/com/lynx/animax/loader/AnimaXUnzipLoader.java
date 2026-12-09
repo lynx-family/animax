@@ -19,7 +19,7 @@ import java.util.UUID;
 public class AnimaXUnzipLoader {
   private static volatile boolean sZipDirectoryDeduplicationEnabled;
 
-  /** Enables output directory deduplication for managed temporary ZIPs. Disabled by default. */
+  /** Fallback for managed ZIP directory deduplication when the SDK setting is absent. */
   public static void setZipDirectoryDeduplicationEnabled(boolean enabled) {
     sZipDirectoryDeduplicationEnabled = enabled;
   }
@@ -84,27 +84,29 @@ public class AnimaXUnzipLoader {
   }
 
   private static String prepareLegacyOutput(String path) {
-    if (!AnimaXZipCache.isFullCacheCleanupEnabled()) {
-      return path;
-    }
     File directory = new File(path);
     File parent = directory.getParentFile();
-    if (parent == null || !TextUtils.isDigitsOnly(directory.getName())
-        || !parent.getPath().equals(AnimaXResourceLoader.getCacheDirectory())) {
+    if (parent == null || !"animax".equals(parent.getName())
+        || !TextUtils.isDigitsOnly(directory.getName())) {
       return path;
     }
+    if (!parent.getPath().equals(AnimaXResourceLoader.getCacheDirectory())) {
+      return path;
+    }
+    // Renew even before the first async setting lookup or after a scan was cancelled.
     // Rewriting an existing ZIP entry does not refresh the directory's modification time.
-    synchronized (AnimaXResourceLoader.class) {
-      try {
-        if (!OsConstants.S_ISDIR(Os.lstat(path).st_mode)
-            || directory.setLastModified(System.currentTimeMillis())) {
-          return path;
-        }
-      } catch (ErrnoException e) {
-        if (e.errno == OsConstants.ENOENT) {
-          return path; // The sweep moved it first. UnzipUtil will recreate it.
-        }
+    AnimaXResourceLoader.PACKAGE_LOCK.lock();
+    try {
+      if (!OsConstants.S_ISDIR(Os.lstat(path).st_mode)
+          || directory.setLastModified(System.currentTimeMillis())) {
+        return path;
       }
+    } catch (ErrnoException e) {
+      if (e.errno == OsConstants.ENOENT) {
+        return path; // The sweep moved it first. UnzipUtil will recreate it.
+      }
+    } finally {
+      AnimaXResourceLoader.PACKAGE_LOCK.unlock();
     }
     // If the old directory cannot be marked in use, extract into a fresh cache entry.
     return new File(parent, "tmp_" + UUID.randomUUID() + ".dir").getPath();
@@ -112,7 +114,7 @@ public class AnimaXUnzipLoader {
 
   @CalledByNative
   static UnzipResult unzipForCache(String zippedFilePath, String legacyPath, String cachePrefix) {
-    if (!sZipDirectoryDeduplicationEnabled) {
+    if (!AnimaXZipCache.isDirectoryDeduplicationEnabled(sZipDirectoryDeduplicationEnabled)) {
       return unzip(zippedFilePath, legacyPath);
     }
     return UrlZipExtractor.extract(zippedFilePath, legacyPath, cachePrefix);

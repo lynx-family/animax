@@ -16,12 +16,14 @@ import androidx.annotation.RestrictTo;
 import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.util.AnimaX;
 import com.lynx.animax.util.AnimaXLog;
+import com.lynx.animax.util.AnimaXZipCache;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class AnimaXResourceLoader {
   private static final String TAG = "AnimaXResourceLoader";
@@ -45,13 +47,50 @@ public class AnimaXResourceLoader {
     return sTemporaryCacheMode;
   }
 
+  // Loading takes the lock only to renew a package. Sweeping skips a busy package.
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static final ReentrantLock PACKAGE_LOCK = new ReentrantLock();
+
+  @CalledByNative
+  private static boolean lockCachePackage(boolean tryOnly) {
+    if (tryOnly) {
+      return PACKAGE_LOCK.tryLock();
+    }
+    PACKAGE_LOCK.lock();
+    return true;
+  }
+
+  @CalledByNative
+  private static void unlockCachePackage() {
+    PACKAGE_LOCK.unlock();
+  }
+
+  @androidx.annotation.Keep
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static native void nativeOnAppStateChanged(boolean background, boolean enabled);
+
+  @androidx.annotation.Keep
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static native boolean nativeRequestManualSweep();
+
+  @CalledByNative
+  private static boolean isCacheCleanupEnabled(boolean manual) {
+    return AnimaXZipCache.isCacheCleanupEnabled(manual);
+  }
+
   @CalledByNative
   public static String getCacheDirectory() {
     Context context = AnimaX.inst().getAppContext();
     if (null == context) {
       return null;
     }
-    File cacheDir = context.getCacheDir();
+    File cacheDir;
+    try {
+      cacheDir = context.getCacheDir();
+    } catch (RuntimeException unavailable) {
+      // Application storage may not yet be accessible.
+      return null;
+    }
     if (null == cacheDir) {
       return null;
     }
@@ -94,7 +133,10 @@ public class AnimaXResourceLoader {
   @CalledByNative
   private static String createTemporaryResourceFile(boolean zip) {
     TemporaryCacheMode mode = sTemporaryCacheMode;
-    if (mode != TemporaryCacheMode.ZIP_AND_AUDIO && !(zip && mode == TemporaryCacheMode.ZIP_ONLY)) {
+    boolean managed = zip
+        ? AnimaXZipCache.isTemporaryZipCleanupEnabled(mode != TemporaryCacheMode.DISABLED)
+        : mode == TemporaryCacheMode.ZIP_AND_AUDIO;
+    if (!managed) {
       return null;
     }
 
