@@ -237,7 +237,8 @@ using namespace lynx::animax;
 
 - (void)testUnzipToEmptyUnzipFolderPath {
   // Setup
-  NSString *zipFilePath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"valid.zip"];
+  NSString *zipFilePath = [NSTemporaryDirectory()
+      stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".zip"]];
   NSString *contentPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"dummy.txt"];
   [@"Dummy content" writeToFile:contentPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
   [SSZipArchive createZipFileAtPath:zipFilePath withFilesAtPaths:@[ contentPath ]];
@@ -255,16 +256,32 @@ using namespace lynx::animax;
   request.zip_file_path = [zipFilePath UTF8String];
   request.unzip_folder_path = [emptyUnzipPath UTF8String];
 
-  self.unzipLoader->Load(request, [expectation](UnzipResponse response, LoaderError error) {
-    // Asserts
-    XCTAssertFalse(!!error);  // Ensure there is no error, indicating unzip succeeded
-    // Verify that a directory was indeed created
-    BOOL isDirectory;
-    NSString *generatedFolderPath = [NSString stringWithUTF8String:response.path.c_str()];
-    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:generatedFolderPath
-                                                       isDirectory:&isDirectory] &&
-                  isDirectory);
-    [expectation fulfill];
+  auto loader = self.unzipLoader;
+  loader->Load(request, [loader, request, expectation](UnzipResponse response, LoaderError error) {
+    XCTAssertFalse(!!error);
+    NSString *folder = [NSString stringWithUTF8String:response.path.c_str()];
+    NSFileManager *files = [NSFileManager defaultManager];
+    BOOL isDirectory = NO;
+    if (error || ![files fileExistsAtPath:folder isDirectory:&isDirectory] || !isDirectory) {
+      XCTFail(@"Expected an SDK unzip directory");
+      [expectation fulfill];
+      return;
+    }
+    // Reuse an expired directory with the default settings (cleanup off).
+    NSDate *oldDate = [NSDate dateWithTimeIntervalSinceNow:-7 * 24 * 60 * 60];
+    XCTAssertTrue([files setAttributes:@{NSFileModificationDate : oldDate}
+                          ofItemAtPath:folder
+                                 error:nil]);
+    loader->Load(
+        request, [expectation, folder, files](UnzipResponse reused, LoaderError reuseError) {
+          XCTAssertFalse(!!reuseError);
+          XCTAssertEqualObjects([NSString stringWithUTF8String:reused.path.c_str()], folder);
+          NSDate *modified = [files attributesOfItemAtPath:folder error:nil].fileModificationDate;
+          XCTAssertNotNil(modified);
+          XCTAssertGreaterThan(modified.timeIntervalSinceNow, -60.0);
+          [files removeItemAtPath:folder error:nil];
+          [expectation fulfill];
+        });
   });
 
   // Wait for expectations
