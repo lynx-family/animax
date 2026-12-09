@@ -27,6 +27,7 @@ FOUNDATION_EXPORT void const *AnimaXMonitorUrlHolderKey;
 @optional
 /// Called after a monitored player request completes, on the loader's completion thread.
 - (void)reportResourceLoad:(NSDictionary<NSString *, NSObject *> *)params;
+- (void)reportWithName:(NSString *)eventName params:(NSDictionary *)params;
 @end
 
 @interface NSObject (AnimaXMonitorServiceDefaultImpl)

@@ -106,6 +106,7 @@ void CompositionModelPipeline::LoadCompositionModel(
         }
 
         self->main_uri_info_.base_uri = res.base_uri;
+        self->main_uri_info_.zip_parent = std::move(res.zip_parent);
         self->main_uri_info_.main_uri = res.main_uri;
         res.model->should_reset_identity_ = !has_dynamic_resource;
         // we assume that animations of type AlphaVideo will be

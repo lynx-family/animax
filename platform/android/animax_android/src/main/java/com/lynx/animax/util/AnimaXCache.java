@@ -5,6 +5,7 @@
 package com.lynx.animax.util;
 
 import android.os.AsyncTask;
+import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import com.lynx.animax.AnimaXResourceLoader;
 import com.lynx.animax.AnimaXResourceLoader.TemporaryCacheMode;
@@ -58,6 +59,12 @@ public final class AnimaXCache {
   @RestrictTo(RestrictTo.Scope.LIBRARY)
   public static boolean isCacheExpirationEnabled() {
     return Boolean.TRUE.equals(sCacheExpirationEnabled);
+  }
+
+  @Nullable
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static String getSettingValue(String key) {
+    return CacheSettings.readValue(key);
   }
 
   @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -133,8 +140,9 @@ public final class AnimaXCache {
   /**
    * Schedules one background scan. Call during app idle time after SDK initialization.
    * A package expires only when every modification and every recorded file access is both
-   * more than three days old and earlier than SDK cache initialization. Directories use
-   * modification time only. Entries in the shared scratch directory expire individually.
+   * older than the configured interval (default three days) and earlier than SDK cache
+   * initialization. Directories use modification time only. Shared scratch entries expire
+   * individually.
    *
    * A confirmed background-to-foreground transition cancels pending and active scans.
    * A quick return before background confirmation does not cancel a manual scan.

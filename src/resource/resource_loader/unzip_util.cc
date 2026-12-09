@@ -134,7 +134,9 @@ int UnzipUtil::Decompress(const std::vector<char>& compressed_data,
 
 // Unzip the specified ZIP file to the target directory
 UnzipResult UnzipUtil::Unzip(const std::string& src_path,
-                             const std::string& target_path) {
+                             const std::string& target_path,
+                             bool (*check_entry)(std::string&),
+                             size_t output_limit) {
   std::ifstream file(src_path, std::ios::binary);
   if (!file.is_open()) {
     ANIMAX_LOGE("Failed to open file: " << src_path);
@@ -149,6 +151,9 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
   size_t offset = 0;
   bool extracted = false;
   while (offset < zip_data.size()) {
+    if (zip_data.size() - offset < 4) {
+      return extracted ? UnzipResult::kUnknownRecord : UnzipResult::kFailed;
+    }
     // PK\x01\x02: All files have been read
     if (memcmp(&zip_data[offset], "PK\x01\x02", 4) == 0) {
       return UnzipResult::kSuccess;
@@ -158,6 +163,8 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
       ANIMAX_LOGE("Invalid local file header signature");
       return extracted ? UnzipResult::kUnknownRecord : UnzipResult::kFailed;
     }
+    // The fixed part of a local header includes the signature.
+    if (zip_data.size() - offset < 30) return UnzipResult::kFailed;
     offset += 4;
 
     // Read version, flags, and compression method
@@ -184,6 +191,11 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
     uint16_t extra_field_length = ReadUInt16(&zip_data[offset]);
     offset += 2;
 
+    if (file_name_length == 0 ||
+        static_cast<size_t>(file_name_length) + extra_field_length >
+            zip_data.size() - offset) {
+      return UnzipResult::kFailed;
+    }
     // Read file name
     std::string file_name(zip_data.data() + offset, file_name_length);
 
@@ -200,7 +212,10 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
     // Skip extra field
     offset += extra_field_length;
 
+    if (check_entry && !check_entry(file_name)) return UnzipResult::kFailed;
     std::string full_path = target_path + kPathSeparator + file_name;
+    if (full_path.size() >= output_limit)
+      return UnzipResult::kOutputPathTooLong;
     if (file_name.back() == kPathSeparator[0]) {
       // Directory
       if (!CreateDirectories(full_path)) {
@@ -222,7 +237,8 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
     if (has_data_descriptor && compressed_size == 0) {
       // Find data descriptor signature (PK\x07\x08)
       size_t data_start = offset;
-      while (offset + 4 < zip_data.size()) {
+      // A descriptor with a signature occupies 16 bytes.
+      while (zip_data.size() - offset >= 16) {
         if (memcmp(&zip_data[offset], "PK\x07\x08", 4) == 0) {
           // CRC32(4) + Compressed Size(4)
           compressed_size = ReadUInt32(&zip_data[offset + 8]);
@@ -240,6 +256,7 @@ UnzipResult UnzipUtil::Unzip(const std::string& src_path,
       offset = data_start;
     }
 
+    if (compressed_size > zip_data.size() - offset) return UnzipResult::kFailed;
     std::vector<char> decompressed_data;
     switch (static_cast<CompressionMethod>(compression_method)) {
       case CompressionMethod::kStored:

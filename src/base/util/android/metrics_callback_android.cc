@@ -4,14 +4,29 @@
 
 #include "src/base/util/android/metrics_callback_android.h"
 
+#include "base/include/platform/android/jni_utils.h"
 #include "platform/android/animax_android/src/main/jni/gen/AnimaXMetricsCallback_jni.h"
 #include "platform/android/animax_android/src/main/jni/gen/AnimaXMetricsCallback_register_jni.h"
+#include "src/base/util/android/java_only_map.h"
+#include "src/base/util/expired_cache.h"
 
 namespace animax {
 namespace jni {
 
 bool RegisterJNIForAnimaXMetricsCallback(JNIEnv* env) {
-  return RegisterNativesImpl(env);
+  if (!RegisterNativesImpl(env)) return false;
+  lynx::animax::expired_cache::SetReporter([](const char* name,
+                                              const auto& metrics) {
+    auto* worker = lynx::base::android::AttachCurrentThread();
+    if (!worker) return;
+    lynx::animax::android::JavaOnlyMap props;
+    for (const auto& [key, value] : metrics) props.PushDouble(key, value);
+    auto event = lynx::base::android::JNIConvertHelper::ConvertToJNIStringUTF(
+        worker, name);
+    Java_AnimaXMetricsCallback_reportGlobalEvent(worker, event.Get(),
+                                                 props.jni_object());
+  });
+  return true;
 }
 
 }  // namespace jni

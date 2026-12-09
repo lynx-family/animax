@@ -28,6 +28,9 @@ public interface IAnimaXMonitorService extends IAnimaXService {
   @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
   default void reportResourceLoad(Map<String, Object> properties) {}
 
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  default void reportGlobalEvent(String name, Map<String, Object> properties) {}
+
   void setCurrentUrl(String url);
   void reportError(AnimaXErrorParam errorInfo);
   void reportPerformanceMetrics(MetricsAndEventStore metrics);
