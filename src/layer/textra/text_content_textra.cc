@@ -35,12 +35,12 @@ float TextContentTextra::GetBoxBaselineOffset() const {
   }
 
   auto* layout_region = layout_context_->GetLayoutRegion();
-  textra_text_line_metrics_t first_line{};
-  first_line.struct_size = sizeof(first_line);
+  lynx::animax::textra_capi::LineMetrics first_line{};
+
   auto* font_asset = data_source_.GetFontAsset();
   if (!layout_region || !font_asset ||
-      textra_text_line_get_metrics(layout_region, 0, &first_line) !=
-          TEXTRA_STATUS_OK) {
+      lynx::animax::textra_capi::ReadLineMetrics(
+          layout_region, 0, &first_line) != TEXTRA_STATUS_OK) {
     return 0.f;
   }
 
@@ -122,10 +122,10 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
       default:
         break;
     }
-    textra_text_line_metrics_t first_line{};
-    first_line.struct_size = sizeof(first_line);
-    if (textra_text_line_get_metrics(layout_region, 0, &first_line) ==
-        TEXTRA_STATUS_OK) {
+    lynx::animax::textra_capi::LineMetrics first_line{};
+
+    if (lynx::animax::textra_capi::ReadLineMetrics(
+            layout_region, 0, &first_line) == TEXTRA_STATUS_OK) {
       canvas.Translate(0, -first_line.ascent);
     }
   }
@@ -161,8 +161,8 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
   textra_layout_drawer_options_t options{};
   options.struct_size = sizeof(options);
   options.canvas = &canvas_options;
-  textra_host::Drawer drawer;
-  if (!CheckTextra(textra_host::CreateHandle(
+  lynx::animax::textra_capi::Drawer drawer;
+  if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
           drawer, textra_layout_drawer_create, &options)))
     return;
   CheckTextra(textra_layout_drawer_draw_region(drawer.get(), layout_region));
@@ -212,10 +212,10 @@ bool TextContentTextra::GetRect(RectF& out_rect) {
       default:
         break;
     }
-    textra_text_line_metrics_t first_line{};
-    first_line.struct_size = sizeof(first_line);
-    if (textra_text_line_get_metrics(layout_region, 0, &first_line) ==
-        TEXTRA_STATUS_OK) {
+    lynx::animax::textra_capi::LineMetrics first_line{};
+
+    if (lynx::animax::textra_capi::ReadLineMetrics(
+            layout_region, 0, &first_line) == TEXTRA_STATUS_OK) {
       y = -first_line.ascent;
     }
   }

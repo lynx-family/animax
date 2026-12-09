@@ -8,6 +8,7 @@ animax_proj_root = rebase_path("../")
 # wasm
 animax_wasm_deps = rebase_path([ "../src:build_skity_wasm" ])
 animax_wasm_skity_libs = [
+  "$root_out_dir/wasm/libskity-capi.a",
   "$root_out_dir/wasm/libskity.a",
   "$root_out_dir/wasm/libwgsl-cross.a",
   "$root_out_dir/wasm/libjsoncpp.a",
@@ -19,6 +20,7 @@ animax_video_wasm_path =
 # third party deps
 # textra
 textra_search_path = rebase_path("../third_party/lynx-textra")
+textra_build_root = textra_search_path
 textra_target_name = "lynxtextra"
 
 # skity

@@ -85,28 +85,30 @@ void DrawOneGlyph(TextGradientSkityCanvasHelper& helper,
   engine_options.backend =
       textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
   engine_options.default_font_manager = source.Get();
-  textra_host::Layout engine;
-  ASSERT_EQ(textra_host::CreateHandle(engine, textra_text_layout_create,
-                                      &engine_options),
+  lynx::animax::textra_capi::Layout engine;
+  ASSERT_EQ(lynx::animax::textra_capi::CreateHandle(
+                engine, textra_text_layout_create, &engine_options),
             TEXTRA_STATUS_OK);
   source.Adopt();
-  textra_host::FontDescriptor descriptor;
-  ASSERT_EQ(
-      textra_host::CreateHandle(descriptor, textra_font_descriptor_create),
-      TEXTRA_STATUS_OK);
-  auto face = std::make_unique<textra_host::SkityTypeface>(std::move(typeface));
+  lynx::animax::textra_capi::FontDescriptor descriptor;
+  ASSERT_EQ(lynx::animax::textra_capi::CreateHandle(
+                descriptor, textra_font_descriptor_create),
+            TEXTRA_STATUS_OK);
+  void* face = nullptr;
+  ASSERT_EQ(lynx::animax::textra_capi::WrapSkityTypeface(typeface, &face),
+            TEXTRA_STATUS_OK);
   textra_typeface_options_t face_options{};
   face_options.struct_size = sizeof(face_options);
   face_options.backend = engine_options.backend;
-  face_options.native_font = face.get();
-  face_options.callbacks = &textra_host::SkityTypefaceCallbacks();
+  face_options.native_font = face;
+  face_options.callbacks = lynx::animax::textra_capi::SkityTypefaceCallbacks();
   ASSERT_EQ(
       textra_font_descriptor_set_typeface(descriptor.get(), &face_options),
       TEXTRA_STATUS_OK);
-  face.release();
-  textra_host::Style text_style;
-  ASSERT_EQ(textra_host::CreateHandle(text_style, textra_style_create),
-            TEXTRA_STATUS_OK);
+  lynx::animax::textra_capi::Style text_style;
+  ASSERT_EQ(
+      lynx::animax::textra_capi::CreateHandle(text_style, textra_style_create),
+      TEXTRA_STATUS_OK);
   ASSERT_EQ(
       textra_style_set_font_descriptor(text_style.get(), descriptor.get()),
       TEXTRA_STATUS_OK);
@@ -117,26 +119,28 @@ void DrawOneGlyph(TextGradientSkityCanvasHelper& helper,
   paint.SetStrokeColor(0xFF445566u);
   paint.SetStrokeWidth(2.f);
   paint.SetAlpha(alpha);
-  ASSERT_EQ(textra_host::SetSkityForegroundPaint(text_style.get(), paint),
+  ASSERT_EQ(lynx::animax::textra_capi::SetSkityForegroundPaint(text_style.get(),
+                                                               paint),
             TEXTRA_STATUS_OK);
-  textra_host::Paragraph paragraph;
+  lynx::animax::textra_capi::Paragraph paragraph;
   textra_paragraph_options_t paragraph_options{};
   paragraph_options.struct_size = sizeof(paragraph_options);
-  ASSERT_EQ(textra_host::CreateHandle(paragraph, textra_paragraph_create,
-                                      &paragraph_options),
+  ASSERT_EQ(lynx::animax::textra_capi::CreateHandle(
+                paragraph, textra_paragraph_create, &paragraph_options),
             TEXTRA_STATUS_OK);
   ASSERT_EQ(
       textra_paragraph_add_text_run(paragraph.get(), text_style.get(), "A", 1),
       TEXTRA_STATUS_OK);
-  textra_host::Context context;
-  textra_host::Region region;
+  lynx::animax::textra_capi::Context context;
+  lynx::animax::textra_capi::Region region;
   textra_layout_region_options_t region_options{};
   region_options.struct_size = sizeof(region_options);
   region_options.width = region_options.height = 100;
-  ASSERT_EQ(textra_host::CreateHandle(context, textra_text_context_create),
+  ASSERT_EQ(lynx::animax::textra_capi::CreateHandle(context,
+                                                    textra_text_context_create),
             TEXTRA_STATUS_OK);
-  ASSERT_EQ(textra_host::CreateHandle(region, textra_layout_region_create,
-                                      &region_options),
+  ASSERT_EQ(lynx::animax::textra_capi::CreateHandle(
+                region, textra_layout_region_create, &region_options),
             TEXTRA_STATUS_OK);
   textra_layout_flow_t flow{};
   ASSERT_EQ(textra_text_layout_layout(engine.get(), paragraph.get(),
@@ -146,10 +150,10 @@ void DrawOneGlyph(TextGradientSkityCanvasHelper& helper,
   textra_layout_drawer_options_t options{};
   options.struct_size = sizeof(options);
   options.canvas = &canvas_options;
-  textra_host::Drawer drawer;
-  ASSERT_EQ(
-      textra_host::CreateHandle(drawer, textra_layout_drawer_create, &options),
-      TEXTRA_STATUS_OK);
+  lynx::animax::textra_capi::Drawer drawer;
+  ASSERT_EQ(lynx::animax::textra_capi::CreateHandle(
+                drawer, textra_layout_drawer_create, &options),
+            TEXTRA_STATUS_OK);
   ASSERT_EQ(textra_layout_drawer_draw_region(drawer.get(), region.get()),
             TEXTRA_STATUS_OK);
 }

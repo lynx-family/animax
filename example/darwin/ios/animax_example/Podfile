@@ -48,6 +48,6 @@ target 'AnimaXExample' do
   ]
 
   pod 'skity', SKITY_VERSION
-  pod 'LynxTextra', TEXTRA_VERSION
+  pod 'LynxTextra', :podspec => "https://github.com/lynx-family/lynx-textra/releases/download/#{TEXTRA_VERSION}/LynxTextra.podspec"
   pod 'LynxBase/Framework', LYNX_VERSION
 end

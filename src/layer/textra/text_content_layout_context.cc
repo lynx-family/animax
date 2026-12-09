@@ -105,8 +105,8 @@ bool ConfigureRangeStyle(const TextContentDataSource::RangeStyle& range_style,
     range_paint->SetStyle(skity::Paint::kFill_Style);
   }
 
-  return CheckTextra(
-      textra_host::SetSkityForegroundPaint(style_for_range, *range_paint));
+  return CheckTextra(lynx::animax::textra_capi::SetSkityForegroundPaint(
+      style_for_range, *range_paint));
 }
 }  // namespace
 
@@ -127,12 +127,12 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
       static_cast<textra_text_layout_t*>(data_source.GetTextLayout());
   if (!engine) return;
 
-  textra_host::Paragraph paragraph;
-  textra_host::ParagraphStyle paragraph_style;
-  textra_host::Style style;
-  textra_host::FontDescriptor descriptor;
-  textra_host::Context context;
-  textra_host::Region region;
+  lynx::animax::textra_capi::Paragraph paragraph;
+  lynx::animax::textra_capi::ParagraphStyle paragraph_style;
+  lynx::animax::textra_capi::Style style;
+  lynx::animax::textra_capi::FontDescriptor descriptor;
+  lynx::animax::textra_capi::Context context;
+  lynx::animax::textra_capi::Region region;
   textra_paragraph_options_t paragraph_options{};
   paragraph_options.struct_size = sizeof(paragraph_options);
   auto name = data_source.GetFontName();
@@ -147,10 +147,10 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
   const float text_size = data_source.GetTextSize();
   constexpr float kTrackingScale = 100.f;
   const auto& text = document_data.GetText();
-  if (!CheckTextra(textra_host::CreateHandle(paragraph, textra_paragraph_create,
-                                             &paragraph_options)) ||
-      !CheckTextra(textra_host::CreateHandle(paragraph_style,
-                                             textra_paragraph_style_create)) ||
+  if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          paragraph, textra_paragraph_create, &paragraph_options)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          paragraph_style, textra_paragraph_style_create)) ||
       !CheckTextra(textra_paragraph_style_set_horizontal_alignment(
           paragraph_style.get(),
           ToHorizontalAlignment(document_data.GetJustification()))) ||
@@ -163,12 +163,13 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
           paragraph_style.get(), true)) ||
       !CheckTextra(textra_paragraph_set_paragraph_style(
           paragraph.get(), paragraph_style.get())) ||
-      !CheckTextra(textra_host::CreateHandle(style, textra_style_create)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          style, textra_style_create)) ||
       !CheckTextra(textra_style_set_letter_spacing(
           style.get(),
           data_source.GetTracking() * text_size / kTrackingScale)) ||
-      !CheckTextra(textra_host::CreateHandle(descriptor,
-                                             textra_font_descriptor_create)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          descriptor, textra_font_descriptor_create)) ||
       !CheckTextra(textra_font_descriptor_add_family(
           descriptor.get(), name.data(), name.size(), true)) ||
       !CheckTextra(textra_font_descriptor_set_font_style(descriptor.get(),
@@ -176,7 +177,8 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
       !CheckTextra(
           textra_style_set_font_descriptor(style.get(), descriptor.get())) ||
       !CheckTextra(textra_style_set_text_size(style.get(), text_size)) ||
-      !CheckTextra(textra_host::SetSkityForegroundPaint(style.get(), paint)) ||
+      !CheckTextra(lynx::animax::textra_capi::SetSkityForegroundPaint(
+          style.get(), paint)) ||
       !CheckTextra(textra_paragraph_add_text_run(paragraph.get(), style.get(),
                                                  text.data(), text.size()))) {
     return;
@@ -188,11 +190,11 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
   for (const auto& range :
        data_source.GetRangeAnimatorPropertyList(text_length)) {
     if (!range.HasStyle()) continue;
-    textra_host::Style range_style;
+    lynx::animax::textra_capi::Style range_style;
     textra_text_range_t characters{static_cast<uint32_t>(range.segment_start),
                                    static_cast<uint32_t>(range.segment_end)};
-    if (!CheckTextra(
-            textra_host::CreateHandle(range_style, textra_style_create)) ||
+    if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+            range_style, textra_style_create)) ||
         !ConfigureRangeStyle(range, document_data, paint, layer_alpha,
                              range_style.get()) ||
         !CheckTextra(textra_paragraph_apply_style(
@@ -206,9 +208,9 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
   options.height = is_box_mode_ ? box_height : 1e6f;
   options.width_mode = options.height_mode =
       is_box_mode_ ? TEXTRA_LAYOUT_MODE_DEFINITE : TEXTRA_LAYOUT_MODE_AT_MOST;
-  if (!CheckTextra(
-          textra_host::CreateHandle(context, textra_text_context_create)) ||
-      !CheckTextra(textra_host::CreateHandle(
+  if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          context, textra_text_context_create)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
           region, textra_layout_region_create, &options)))
     return;
   textra_layout_flow_t flow{};

@@ -5,6 +5,9 @@
 #ifndef ANIMAX_SRC_TESTING_TEXTRA_CAPI_TEST_UTILS_H_
 #define ANIMAX_SRC_TESTING_TEXTRA_CAPI_TEST_UTILS_H_
 
+#include <skity/render/canvas.hpp>
+#include <skity/text/text_blob.hpp>
+#include <skity/text/text_run.hpp>
 #include <string>
 #include <vector>
 
@@ -20,59 +23,83 @@ struct CapturedTextRun {
   skity::Paint paint;
 };
 
+class TextRunCaptureCanvas final : public skity::Canvas {
+ public:
+  TextRunCaptureCanvas() : skity::Canvas(skity::kMaxCullRect) {}
+
+  const std::vector<CapturedTextRun>& Runs() const { return runs_; }
+
+ protected:
+  void OnClipPath(const skity::Path&, skity::Canvas::ClipOp) override {}
+  void OnDrawPath(const skity::Path&, const skity::Paint&) override {}
+  void OnSaveLayer(const skity::Rect&, const skity::Paint&) override {}
+  void OnDrawBlob(const skity::TextBlob* blob, float, float,
+                  const skity::Paint& paint) override {
+    for (const auto& run : blob->GetTextRun())
+      runs_.push_back({run.GetFont().GetTypeface(), paint});
+  }
+  void OnDrawImageRect(std::shared_ptr<skity::Image>, const skity::Rect&,
+                       const skity::Rect&, const skity::SamplingOptions&,
+                       const skity::Paint*) override {}
+  void OnDrawGlyphs(uint32_t, const skity::GlyphID[], const float[],
+                    const float[], const skity::Font&,
+                    const skity::Paint&) override {}
+  void OnDrawPaint(const skity::Paint&) override {}
+  void OnSave() override {}
+  void OnRestore() override {}
+  void OnRestoreToCount(int) override {}
+  void OnFlush() override {}
+  uint32_t OnGetWidth() const override { return 100; }
+  uint32_t OnGetHeight() const override { return 100; }
+
+ private:
+  std::vector<CapturedTextRun> runs_;
+};
+
 inline std::vector<CapturedTextRun> CaptureTextRuns(
     const textra_layout_region_t* region) {
-  std::vector<CapturedTextRun> runs;
-  textra_backend_canvas_api_t callbacks{};
-  callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = TEXTRA_CANVAS_API_VERSION;
-  callbacks.draw_glyphs = [](void*, void* value, void* face, uint32_t,
-                             const uint16_t*, const char*, uint32_t, float,
-                             float, float*, float*,
-                             const textra_backend_paint_t* paint) {
-    static_cast<std::vector<CapturedTextRun>*>(value)->push_back(
-        {static_cast<textra_host::SkityTypeface*>(face)->face,
-         textra_host::MakeSkityPaint(*paint).value});
-    return TEXTRA_STATUS_OK;
-  };
+  TextRunCaptureCanvas recording;
+  auto bridge = skity_canvas_from_native(&recording);
   textra_canvas_options_t canvas{};
   canvas.struct_size = sizeof(canvas);
-  canvas.backend =
-      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
-  canvas.native_canvas = &runs;
-  canvas.callbacks = &callbacks;
+  canvas.native_canvas = bridge;
+  EXPECT_EQ(textra_skity_canvas_callbacks_initialize(&canvas),
+            TEXTRA_STATUS_OK);
   textra_layout_drawer_options_t options{};
   options.struct_size = sizeof(options);
   options.canvas = &canvas;
-  textra_host::Drawer drawer;
-  EXPECT_EQ(
-      textra_host::CreateHandle(drawer, textra_layout_drawer_create, &options),
-      TEXTRA_STATUS_OK);
+  lynx::animax::textra_capi::Drawer drawer;
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(
+                drawer, textra_layout_drawer_create, &options),
+            TEXTRA_STATUS_OK);
   if (drawer) {
     EXPECT_EQ(textra_layout_drawer_draw_region(drawer.get(), region),
               TEXTRA_STATUS_OK);
   }
-  return runs;
+  drawer.reset();
+  skity_canvas_destroy(bridge);
+  return recording.Runs();
 }
 
 inline std::vector<CapturedTextRun> ShapeAndCapture(
     textra_text_layout_t* engine, const textra_style_t* style,
     const std::string& text = "A") {
-  textra_host::Paragraph paragraph;
-  textra_host::Region region;
-  textra_host::Context context;
+  lynx::animax::textra_capi::Paragraph paragraph;
+  lynx::animax::textra_capi::Region region;
+  lynx::animax::textra_capi::Context context;
   textra_paragraph_options_t paragraph_options{};
   paragraph_options.struct_size = sizeof(paragraph_options);
   textra_layout_region_options_t region_options{};
   region_options.struct_size = sizeof(region_options);
   region_options.width = region_options.height = 1000;
-  EXPECT_EQ(textra_host::CreateHandle(paragraph, textra_paragraph_create,
-                                      &paragraph_options),
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(
+                paragraph, textra_paragraph_create, &paragraph_options),
             TEXTRA_STATUS_OK);
-  EXPECT_EQ(textra_host::CreateHandle(region, textra_layout_region_create,
-                                      &region_options),
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(
+                region, textra_layout_region_create, &region_options),
             TEXTRA_STATUS_OK);
-  EXPECT_EQ(textra_host::CreateHandle(context, textra_text_context_create),
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(context,
+                                                    textra_text_context_create),
             TEXTRA_STATUS_OK);
   if (!paragraph || !region || !context) return {};
   EXPECT_EQ(textra_paragraph_add_text_run(paragraph.get(), style, text.data(),
@@ -88,9 +115,9 @@ inline std::vector<CapturedTextRun> ShapeAndCapture(
 inline skity::Paint CaptureCharacterPaint(textra_text_layout_t* engine,
                                           const textra_paragraph_t* paragraph,
                                           uint32_t character) {
-  textra_host::Style style;
-  EXPECT_EQ(textra_host::CreateHandle(style, textra_paragraph_query_style,
-                                      paragraph, character),
+  lynx::animax::textra_capi::Style style;
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(
+                style, textra_paragraph_query_style, paragraph, character),
             TEXTRA_STATUS_OK);
   if (!style) return {};
   auto runs = ShapeAndCapture(engine, style.get());

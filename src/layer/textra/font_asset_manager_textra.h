@@ -5,9 +5,8 @@
 #ifndef ANIMAX_SRC_LAYER_TEXTRA_FONT_ASSET_MANAGER_TEXTRA_H_
 #define ANIMAX_SRC_LAYER_TEXTRA_FONT_ASSET_MANAGER_TEXTRA_H_
 
-#include <textra/capi/host/capi_handle.h>
-
 #include "src/layer/font_asset_manager.h"
+#include "src/layer/textra/textra_handle.h"
 
 namespace skity {
 class FontManager;
@@ -30,7 +29,7 @@ class FontAssetManagerTextra : public FontAssetManager {
  private:
   std::string asset_font_name_suffix_;
   std::shared_ptr<skity::FontManager> default_font_manager_;
-  textra_host::Layout text_layout_;
+  lynx::animax::textra_capi::Layout text_layout_;
 };
 }  // namespace animax
 }  // namespace lynx

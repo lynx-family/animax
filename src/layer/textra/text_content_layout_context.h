@@ -25,8 +25,8 @@ class TextContentLayoutContext {
 
  private:
   // The region borrows the paragraph; its engine belongs to the data source.
-  textra_host::Paragraph paragraph_;
-  textra_host::Region layout_region_;
+  lynx::animax::textra_capi::Paragraph paragraph_;
+  lynx::animax::textra_capi::Region layout_region_;
   bool is_box_mode_ = false;
 };
 

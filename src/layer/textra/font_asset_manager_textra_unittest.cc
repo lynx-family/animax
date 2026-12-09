@@ -54,10 +54,10 @@ namespace {
 std::shared_ptr<skity::Typeface> ShapeFont(
     FontAssetManagerTextra& manager, const std::vector<std::string>& families,
     textra_font_style_t font_style = {400, 5, TEXTRA_FONT_SLANT_UPRIGHT}) {
-  textra_host::FontDescriptor descriptor;
-  EXPECT_EQ(
-      textra_host::CreateHandle(descriptor, textra_font_descriptor_create),
-      TEXTRA_STATUS_OK);
+  lynx::animax::textra_capi::FontDescriptor descriptor;
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(
+                descriptor, textra_font_descriptor_create),
+            TEXTRA_STATUS_OK);
   if (!descriptor) return nullptr;
   for (const auto& family : families) {
     EXPECT_EQ(textra_font_descriptor_add_family(descriptor.get(), family.data(),
@@ -67,8 +67,8 @@ std::shared_ptr<skity::Typeface> ShapeFont(
   EXPECT_EQ(
       textra_font_descriptor_set_font_style(descriptor.get(), &font_style),
       TEXTRA_STATUS_OK);
-  textra_host::Style style;
-  EXPECT_EQ(textra_host::CreateHandle(style, textra_style_create),
+  lynx::animax::textra_capi::Style style;
+  EXPECT_EQ(lynx::animax::textra_capi::CreateHandle(style, textra_style_create),
             TEXTRA_STATUS_OK);
   if (!style) return nullptr;
   EXPECT_EQ(textra_style_set_font_descriptor(style.get(), descriptor.get()),

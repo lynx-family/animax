@@ -5,10 +5,11 @@
 #ifndef ANIMAX_SRC_LAYER_TEXTRA_TEXTRA_INCLUDE_H_
 #define ANIMAX_SRC_LAYER_TEXTRA_TEXTRA_INCLUDE_H_
 
-#include <textra/capi/host/capi_handle.h>
-#include <textra/capi/host/skity_canvas_callbacks.h>
-
 #include "src/base/log/log.h"
+#include "src/layer/textra/textra_handle.h"
+#include "src/layer/textra/textra_line_metrics.h"
+#include "src/layer/textra/textra_skity_font_source.h"
+#include "src/layer/textra/textra_skity_paint.h"
 
 namespace lynx {
 namespace animax {

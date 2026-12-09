@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 
+#include "skity/text/font.hpp"
 #include "skity/text/typeface.hpp"
 #include "src/layer/textra/textra_font_manager_factory.h"
 #include "src/layer/textra/textra_include.h"
@@ -34,7 +35,7 @@ struct AssetFontSource {
 
 const textra_backend_font_manager_api_t& AssetFontCallbacks() {
   static const auto callbacks = [] {
-    auto api = textra_host::SkityFontManagerCallbacks();
+    auto api = lynx::animax::textra_capi::SkityFontSource::ManagerCallbacks();
     api.destroy = [](void*, void* value) {
       delete static_cast<AssetFontSource*>(value);
     };
@@ -44,7 +45,7 @@ const textra_backend_font_manager_api_t& AssetFontCallbacks() {
     };
     api.match_family_style = [](void*, void* value, const char* family,
                                 const textra_font_style_t*, void** face) {
-      return textra_host::AdoptSkityTypeface(
+      return lynx::animax::textra_capi::WrapSkityTypeface(
           static_cast<AssetFontSource*>(value)->Match(family), face);
     };
     api.match_family_style_literal = api.match_family_style;
@@ -105,7 +106,8 @@ void* FontAssetManagerTextra::GetTextLayout() {
   asset_options.struct_size = sizeof(asset_options);
   asset_options.font_manager = asset.get();
   asset_options.manager_callbacks = &AssetFontCallbacks();
-  asset_options.typeface_callbacks = &textra_host::SkityTypefaceCallbacks();
+  asset_options.typeface_callbacks =
+      lynx::animax::textra_capi::SkityTypefaceCallbacks();
   textra_text_layout_options_t options{};
   options.struct_size = sizeof(options);
   options.backend =
@@ -118,7 +120,7 @@ void* FontAssetManagerTextra::GetTextLayout() {
   options.default_font_family_length = sizeof(kDefaultFamily) - 1;
 #endif
   if (!options.default_font_manager ||
-      !CheckTextra(textra_host::CreateHandle(
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
           text_layout_, textra_text_layout_create, &options))) {
     return nullptr;
   }
