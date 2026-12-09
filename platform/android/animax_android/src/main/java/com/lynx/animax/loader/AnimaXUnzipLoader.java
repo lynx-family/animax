@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.animax.loader;
 
+import android.content.Context;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -11,6 +12,7 @@ import androidx.annotation.Keep;
 import com.lynx.animax.AnimaXResourceLoader;
 import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.base.Status;
+import com.lynx.animax.util.AnimaX;
 import com.lynx.animax.util.AnimaXZipCache;
 import com.lynx.animax.util.UnzipUtil;
 import java.io.File;
@@ -19,7 +21,7 @@ import java.util.UUID;
 public class AnimaXUnzipLoader {
   private static volatile boolean sZipDirectoryDeduplicationEnabled;
 
-  /** Enables output directory deduplication for managed temporary ZIPs. Disabled by default. */
+  /** Fallback for managed ZIP directory deduplication when the SDK setting is absent. */
   public static void setZipDirectoryDeduplicationEnabled(boolean enabled) {
     sZipDirectoryDeduplicationEnabled = enabled;
   }
@@ -84,27 +86,31 @@ public class AnimaXUnzipLoader {
   }
 
   private static String prepareLegacyOutput(String path) {
-    if (!AnimaXZipCache.isFullCacheCleanupEnabled()) {
-      return path;
-    }
     File directory = new File(path);
     File parent = directory.getParentFile();
-    if (parent == null || !TextUtils.isDigitsOnly(directory.getName())
-        || !parent.getPath().equals(AnimaXResourceLoader.getCacheDirectory())) {
+    if (parent == null || !"animax".equals(parent.getName())
+        || !TextUtils.isDigitsOnly(directory.getName())) {
       return path;
     }
+    Context context = AnimaX.inst().getAppContext();
+    File cache = context == null ? null : context.getCacheDir();
+    if (cache == null || !cache.equals(parent.getParentFile())) {
+      return path;
+    }
+    // A sweep that already started may still detach this directory after its setting changes.
     // Rewriting an existing ZIP entry does not refresh the directory's modification time.
-    synchronized (AnimaXResourceLoader.class) {
-      try {
-        if (!OsConstants.S_ISDIR(Os.lstat(path).st_mode)
-            || directory.setLastModified(System.currentTimeMillis())) {
-          return path;
-        }
-      } catch (ErrnoException e) {
-        if (e.errno == OsConstants.ENOENT) {
-          return path; // The sweep moved it first. UnzipUtil will recreate it.
-        }
+    AnimaXResourceLoader.PACKAGE_LOCK.lock();
+    try {
+      if (!OsConstants.S_ISDIR(Os.lstat(path).st_mode)
+          || directory.setLastModified(System.currentTimeMillis())) {
+        return path;
       }
+    } catch (ErrnoException e) {
+      if (e.errno == OsConstants.ENOENT) {
+        return path; // The sweep moved it first. UnzipUtil will recreate it.
+      }
+    } finally {
+      AnimaXResourceLoader.PACKAGE_LOCK.unlock();
     }
     // If the old directory cannot be marked in use, extract into a fresh cache entry.
     return new File(parent, "tmp_" + UUID.randomUUID() + ".dir").getPath();
@@ -112,7 +118,7 @@ public class AnimaXUnzipLoader {
 
   @CalledByNative
   static UnzipResult unzipForCache(String zippedFilePath, String legacyPath, String cachePrefix) {
-    if (!sZipDirectoryDeduplicationEnabled) {
+    if (!AnimaXZipCache.isDirectoryDeduplicationEnabled(sZipDirectoryDeduplicationEnabled)) {
       return unzip(zippedFilePath, legacyPath);
     }
     return UrlZipExtractor.extract(zippedFilePath, legacyPath, cachePrefix);

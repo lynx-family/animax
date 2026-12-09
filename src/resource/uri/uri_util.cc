@@ -12,6 +12,8 @@
 #endif
 #include <sys/stat.h>
 
+#include <string_view>
+
 #include "base/include/string/string_utils.h"
 #include "include/resource/uri_info.h"
 #include "src/resource/asset/audio_asset.h"
@@ -194,6 +196,33 @@ std::string ConcatFilePaths(const std::string& base_path,
   }
 }
 
+std::string ResolveZipAssetPath(const std::string& base,
+                                const std::string& relative,
+                                const std::string& zip_parent) {
+  // A package formerly lived next to its source ZIP. Once a relative path
+  // leaves the package, keep resolving it from the original ZIP's parent.
+  if (!zip_parent.empty() && relative.find("..") != std::string::npos) {
+    unsigned depth = 0;
+    size_t start = 0;
+    while (start < relative.size()) {
+      size_t end = relative.find('/', start);
+      auto part = std::string_view(relative).substr(start, end - start);
+      if (part == "..") {
+        if (!depth)
+          return ConcatFilePaths(zip_parent, end == std::string::npos
+                                                 ? ""
+                                                 : relative.substr(end + 1));
+        --depth;
+      } else if (!part.empty() && part != ".") {
+        ++depth;
+      }
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+  }
+  return ConcatFilePaths(base, relative);
+}
+
 UriInfo UriInfoFromFontAsset(const MainResourceUriInfo& main_uri_info,
                              const FontAsset& font_asset) {
   if (font_asset.IsLoaded() ||
@@ -216,9 +245,10 @@ UriInfo UriInfoFromFontAsset(const MainResourceUriInfo& main_uri_info,
       break;
     }
 
-    uri = ConcatFilePaths(
-        ConcatFilePaths(main_uri_info.base_uri, kFontFolderName),
-        font_asset.Model().family + kTrueType);
+    uri = ResolveZipAssetPath(
+        main_uri_info.base_uri,
+        ConcatFilePaths(kFontFolderName, font_asset.Model().family + kTrueType),
+        main_uri_info.zip_parent);
     scheme = ParseUriScheme(uri);
   } while (false);
 
@@ -277,7 +307,8 @@ UriInfo UriInfoFromImageAsset(const MainResourceUriInfo& main_uri_info,
       break;
     }
 
-    uri = ConcatFilePaths(main_uri_info.base_uri, uri);
+    uri = ResolveZipAssetPath(main_uri_info.base_uri, uri,
+                              main_uri_info.zip_parent);
     scheme = ParseUriScheme(uri);
   } while (false);
 
@@ -311,7 +342,8 @@ UriInfo UriInfoFromVideoAsset(const MainResourceUriInfo& main_uri_info,
       break;
     }
 
-    uri = ConcatFilePaths(main_uri_info.base_uri, uri);
+    uri = ResolveZipAssetPath(main_uri_info.base_uri, uri,
+                              main_uri_info.zip_parent);
     scheme = ParseUriScheme(uri);
   } while (false);
 
@@ -339,7 +371,8 @@ UriInfo UriInfoFromAudioAsset(const MainResourceUriInfo& main_uri_info,
       break;
     }
 
-    uri = ConcatFilePaths(main_uri_info.base_uri, uri);
+    uri = ResolveZipAssetPath(main_uri_info.base_uri, uri,
+                              main_uri_info.zip_parent);
     scheme = ParseUriScheme(uri);
   } while (false);
 

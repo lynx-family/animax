@@ -16,6 +16,10 @@
 namespace lynx {
 namespace animax {
 
+// Original parent for an archive relocated into the platform SDK cache.
+std::string RelocatedZipParent(const std::string& source,
+                               const std::string& result);
+
 class ZipCompositionUnzipLoader
     : public Loader<CompositionModelRequest, ZipCompositionModelTask> {
  public:

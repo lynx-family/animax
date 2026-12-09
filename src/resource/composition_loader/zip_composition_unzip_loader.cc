@@ -85,7 +85,7 @@ ZipCompositionUnzipLoader::Ptr ZipCompositionUnzipLoader::MakePipeline(
           [unzip_loader, weak_model_loader](ZipCompositionModelTask task,
                                             auto callback) mutable {
             UnzipRequest unzip_request{
-                .zip_file_path = std::move(task.zip_file.path),
+                .zip_file_path = task.zip_file.path,
             };
             if (task.zip_file.temporary_file) {
               unzip_request.zip_url_cache_root =
@@ -111,6 +111,8 @@ ZipCompositionUnzipLoader::Ptr ZipCompositionUnzipLoader::MakePipeline(
                   // The base URI for this CompositionModel is the unzipped
                   // folder.
                   task.response.base_uri = unzip_folder_path;
+                  task.response.zip_parent =
+                      RelocatedZipParent(task.zip_file.path, unzip_folder_path);
 
                   // we consider every alpha video zip contains "config.json"
                   auto config_json_file_path =

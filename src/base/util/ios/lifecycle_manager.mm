@@ -7,6 +7,8 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include "base/include/no_destructor.h"
+#include "src/base/util/expired_cache.h"
+#include "src/base/util/ios/cache_package_guard.h"
 
 @interface AnimaXPlayer (LifecycleManager)
 - (void)onAppEnterForeground;
@@ -87,6 +89,7 @@ LifecycleManager::LifecycleManager() {
                   object:nil
                    queue:[NSOperationQueue mainQueue]
               usingBlock:^(NSNotification *_Nonnull note) {
+                expired_cache::Cancel();
                 this->NotifyAppEnterForeground(nil);
               }];
   app_background_observer_ = [[NSNotificationCenter defaultCenter]
@@ -94,6 +97,25 @@ LifecycleManager::LifecycleManager() {
                   object:nil
                    queue:[NSOperationQueue mainQueue]
               usingBlock:^(NSNotification *_Nonnull note) {
+                expired_cache::Schedule({[]() -> std::string {
+                                           @autoreleasepool {
+                                             if (![[NSUserDefaults standardUserDefaults]
+                                                     boolForKey:@"ANIMAX_ENABLE_CACHE_CLEANUP"])
+                                               return {};
+                                             NSString *cache =
+                                                 NSSearchPathForDirectoriesInDomains(
+                                                     NSCachesDirectory, NSUserDomainMask, YES)
+                                                     .firstObject;
+                                             const char *path = cache.fileSystemRepresentation;
+                                             return path ? path : "";
+                                           }
+                                         },
+                                         [](const std::function<void()> &detach, bool) {
+                                           std::unique_lock<std::shared_timed_mutex> guard(
+                                               IOSPackageMutex(), std::try_to_lock);
+                                           if (guard.owns_lock()) detach();
+                                         },
+                                         expired_cache::Layout::kIOS});
                 this->NotifyAppEnterBackground(nil);
               }];
   application_active_observer_ = [[NSNotificationCenter defaultCenter]

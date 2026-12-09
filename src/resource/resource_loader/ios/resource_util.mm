@@ -6,6 +6,7 @@
 #include "src/base/log/log.h"
 #include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
+#include "src/base/util/expired_cache.h"
 #include "src/resource/resource_loader.h"
 
 #import <Accelerate/Accelerate.h>
@@ -272,7 +273,7 @@ bool TryCreateDirectory(NSString* directory) {
 std::string EnsureCacheDirectory() {
   NSString* cache_directory =
       [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) lastObject]
-          stringByAppendingPathComponent:@"com.bytedance.animax.caches"];
+          stringByAppendingPathComponent:@(expired_cache::kIOSCacheDirectory)];
   if ([cache_directory length] == 0) {
     return std::string{};
   }

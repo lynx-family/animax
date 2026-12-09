@@ -3,6 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "src/resource/resource_loader/ios/unzip_loader_ios.h"
+#include <fcntl.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "src/base/util/expired_cache.h"
+#include "src/base/util/ios/cache_package_guard.h"
 #include "src/resource/loader/exec_loader.h"
 #include "src/resource/loader/lambda_loader.h"
 #include "src/resource/loader/pipe_loader.h"
@@ -70,7 +76,7 @@ NSString* GetUnzipFolderPathNSString(const std::string& zip_file_path,
                                      const std::string& unzip_path) {
   if (unzip_path.empty()) {
     auto generated_unzip_path =
-        ConcatFilePaths(ConcatFilePaths(EnsureCacheDirectory(), "animax_unzip_result_"),
+        ConcatFilePaths(ConcatFilePaths(EnsureCacheDirectory(), expired_cache::kIOSPackages),
                         std::to_string(std::hash<std::string>{}(zip_file_path)));
     return [NSString stringWithUTF8String:generated_unzip_path.data()];
   } else {
@@ -117,7 +123,21 @@ UnzipLoaderIOS::UnzipLoaderIOS() {
           NSString* ns_unzip_path =
               GetUnzipFolderPathNSString(request.zip_file_path, request.unzip_folder_path);
 
+          std::shared_lock<std::shared_timed_mutex> guard;
+          if (request.unzip_folder_path.empty() &&
+              [[NSUserDefaults standardUserDefaults] boolForKey:@"ANIMAX_ENABLE_CACHE_CLEANUP"]) {
+            guard = std::shared_lock<std::shared_timed_mutex>(IOSPackageMutex());
+          }
           error = UnzipFileToPath(ns_zip_file_path, ns_unzip_path);
+          // Archive timestamps can be old even after a successful extraction.
+          if (!error && guard.owns_lock()) {
+            int fd = open(ns_unzip_path.fileSystemRepresentation,
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (fd >= 0) {
+              futimes(fd, nullptr);
+              close(fd);
+            }
+          }
           if (!error) {
             response.path = std::string{[ns_unzip_path UTF8String]};
           }
