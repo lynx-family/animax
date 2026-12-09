@@ -5,9 +5,14 @@
 #include "src/resource/resource_loader/android/resource_loader_android.h"
 
 #include <android/bitmap.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "base/include/platform/android/jni_utils.h"
@@ -17,11 +22,80 @@
 #include "src/base/log/log.h"
 #include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
+#include "src/base/util/expired_cache.h"
 #include "src/resource/resource_loader/android/transform_loaders_util.h"
+
+static std::string ReadCacheDirectory(JNIEnv* env) {
+  if (!env) return {};
+  auto directory = Java_AnimaXResourceLoader_getCacheDirectory(env);
+  return directory.IsNull()
+             ? std::string{}
+             : lynx::base::android::JNIConvertHelper::ConvertToString(
+                   env, directory.Get());
+}
+
+static std::mutex& CachePackageMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+static jboolean RenewCachePackage(JNIEnv* env, jclass, jstring path,
+                                  jboolean allow_missing) {
+  auto dir = lynx::base::android::JNIConvertHelper::ConvertToString(env, path);
+  std::lock_guard<std::mutex> guard(CachePackageMutex());
+  int fd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return allow_missing && errno == ENOENT;
+  const timespec times[] = {{0, UTIME_OMIT}, {0, UTIME_NOW}};
+  bool renewed = utimensat(fd, ".", times, 0) == 0;  // cspell:ignore utimensat
+  close(fd);
+  return renewed;
+}
+
+static lynx::animax::expired_cache::Request AndroidCacheRequest(bool manual) {
+  return {[manual]() -> std::string {
+            auto* worker = lynx::base::android::AttachCurrentThread();
+            if (!worker || !Java_AnimaXResourceLoader_isCacheCleanupEnabled(
+                               worker, manual))
+              return {};
+            // Sweep opens the SDK child relative to its parent without
+            // following links.
+            auto path = ReadCacheDirectory(worker);
+            const auto slash = path.rfind('/');
+            if (slash == std::string::npos ||
+                path.compare(slash, std::string::npos, "/animax") != 0)
+              return {};
+            return path.substr(0, slash);
+          },
+          [](const std::function<void()>& mutation, bool try_only) {
+            std::unique_lock<std::mutex> guard(CachePackageMutex(),
+                                               std::defer_lock);
+            if (try_only) {
+              if (!guard.try_lock()) return;
+            } else {
+              guard.lock();
+            }
+            mutation();
+          }};
+}
+
+static void OnAppStateChanged(JNIEnv*, jclass, jboolean background,
+                              jboolean enabled) {
+  if (background) {
+    lynx::animax::expired_cache::OnAppBackground(enabled,
+                                                 AndroidCacheRequest(false));
+  } else {
+    lynx::animax::expired_cache::OnAppForeground();
+  }
+}
+
+static jboolean RequestManualSweep(JNIEnv*, jclass) {
+  return lynx::animax::expired_cache::ScheduleManual(AndroidCacheRequest(true));
+}
 
 namespace animax {
 namespace jni {
 bool RegisterJNIForAnimaXResourceLoader(JNIEnv* env) {
+  lynx::animax::expired_cache::CacheStartMillis();
   return RegisterNativesImpl(env);
 }
 }  // namespace jni
@@ -31,10 +105,7 @@ namespace lynx {
 namespace animax {
 
 std::string GetCacheDirectory() {
-  JNIEnv* env = base::android::AttachCurrentThread();
-  auto cache_directory = Java_AnimaXResourceLoader_getCacheDirectory(env);
-  return base::android::JNIConvertHelper::ConvertToString(
-      env, cache_directory.Get());
+  return ReadCacheDirectory(base::android::AttachCurrentThread());
 }
 
 std::optional<std::string> CreateTemporaryResourceFile(bool zip) {

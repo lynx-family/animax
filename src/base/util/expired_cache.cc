@@ -241,6 +241,9 @@ bool ScheduleManual(Request request) {
 void OnAppForeground() {
   auto& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
+  if (!state.running) {
+    return;
+  }
   ++state.epoch;
   state.queue.clear();
   state.outstanding[0] = state.outstanding[1] = false;
