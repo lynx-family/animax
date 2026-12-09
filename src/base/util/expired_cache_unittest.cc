@@ -19,6 +19,7 @@
 #include <string>
 
 #include "gtest/gtest.h"
+#include "include/base/animax_metrics.h"
 
 namespace lynx {
 namespace animax {
@@ -51,9 +52,10 @@ class ExpiredCacheTest : public ::testing::Test {
     struct timespec times[] = {{accessed, 0}, {modified, 0}};
     ASSERT_EQ(utimensat(AT_FDCWD, path.c_str(), times, 0), 0);
   }
-  void File(const std::string& path) {
+  void File(const std::string& path, off_t bytes = 0) {
     int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
     ASSERT_GE(fd, 0);
+    if (bytes) EXPECT_EQ(ftruncate(fd, bytes), 0);
     close(fd);
     Touch(path);
   }
@@ -66,6 +68,35 @@ class ExpiredCacheTest : public ::testing::Test {
   }
   std::string app, root;
 };
+TEST_F(ExpiredCacheTest, ConfiguredDaysApplyToLooseFilesAndWholePackages) {
+  auto pkg = root + "/pkg", file = root + "/loose";
+  Dir(pkg);
+  File(pkg + "/video");
+  File(file);
+  Touch(pkg);
+  Touch(pkg + "/video", kOld, kNow - 5 * kDay);
+  Touch(file, kNow - 4 * kDay - 1, kOld);
+  SetExpirationDays("5");
+  EXPECT_FALSE(SetExpirationDays("", false));
+  EXPECT_FALSE(SetExpirationDays("5d", false));
+  Run();
+  EXPECT_TRUE(Exists(pkg + "/video"));
+  EXPECT_TRUE(Exists(file));
+  EXPECT_TRUE(SetExpirationDays("4", false));
+  Run();
+  EXPECT_FALSE(Exists(pkg));
+  EXPECT_FALSE(Exists(file));
+  for (auto invalid : {"", "0", "-1", "4.5", "5d", "999999999999999"}) {
+    SetExpirationDays(invalid);
+    File(file);
+    Touch(file, kNow - 3 * kDay, kOld);
+    Run();
+    EXPECT_TRUE(Exists(file));
+    Touch(file, kNow - 3 * kDay - 1, kOld);
+    Run();
+    EXPECT_FALSE(Exists(file));
+  }
+}
 TEST_F(ExpiredCacheTest, RequiresBothTimesStrictlyBeforeBothCutoffs) {
   for (auto start : {kNow, kNow - 4 * kDay}) {
     auto cutoff = std::min(start, kNow - 3 * kDay);
@@ -248,12 +279,17 @@ TEST_F(ExpiredCacheTest, DoesNotCleanReservationAfterTrashIsMoved) {
 TEST_F(ExpiredCacheTest, CancelsAfterDetachAndRetriesTrashOnNextSweep) {
   auto pkg = root + "/zip", trash = root + "/.sdk-trash-v1";
   Dir(pkg);
-  File(pkg + "/json");
+  File(pkg + "/json", 123);
   Touch(pkg);
   File(trash);
   EXPECT_FALSE(Sweep(app, kNow * 1000, kNow * 1000, [] { return true; }, {}));
   EXPECT_TRUE(Exists(pkg + "/json"));
   ASSERT_EQ(unlink(trash.c_str()), 0);
+  static MetricsMap reported;
+  SetReporter([](const char* name, const SweepMetrics& metrics) {
+    EXPECT_STREQ(name, "animax_cache_cleanup");
+    reported = MetricsMap(metrics.begin(), metrics.end());
+  });
   bool active = true;
   EXPECT_FALSE(Sweep(
       app, kNow * 1000, kNow * 1000, [&] { return active; },
@@ -262,9 +298,20 @@ TEST_F(ExpiredCacheTest, CancelsAfterDetachAndRetriesTrashOnNextSweep) {
         if (!Exists(pkg)) active = false;
       }));
   EXPECT_FALSE(Exists(pkg));
+  // Detaching a package alone frees no file data.
+  EXPECT_EQ(reported["interrupted"], 1);
+  EXPECT_EQ(reported["deleted_count"], 0);
+  EXPECT_EQ(reported["deleted_bytes"], 0);
   auto unknown = trash + "/unrelated";
   File(unknown);
+  File(root + "/loose.mp4", 456);
   Run();
+  SetReporter(nullptr);
+  EXPECT_EQ(reported["interrupted"], 0);
+  EXPECT_EQ(reported["deleted_count"], 2);
+  EXPECT_EQ(reported["deleted_bytes"], 579);
+  EXPECT_EQ(reported.count("duration_ms"), 1u);
+  EXPECT_GE(reported["duration_ms"], 0);
   EXPECT_TRUE(Exists(unknown));
   ASSERT_EQ(unlink(unknown.c_str()), 0);
   EXPECT_EQ(rmdir(trash.c_str()), 0);

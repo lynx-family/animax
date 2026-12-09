@@ -9,6 +9,7 @@ import androidx.annotation.RestrictTo;
 import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.base.bridge.ReadableMap;
 import com.lynx.animax.monitor.MetricsAndEventStore;
+import com.lynx.animax.service.AnimaXServiceCenter;
 import com.lynx.animax.service.IAnimaXMonitorService;
 import java.util.Map;
 
@@ -23,6 +24,19 @@ public class AnimaXMetricsCallback {
     mMonitor = monitor;
     mTrigger = trigger;
     mPlatform = platform;
+  }
+
+  @CalledByNative
+  private static void reportGlobalEvent(String name, ReadableMap metrics) {
+    try {
+      IAnimaXMonitorService monitor =
+          AnimaXServiceCenter.inst().getService(IAnimaXMonitorService.class);
+      if (monitor != null) {
+        monitor.reportGlobalEvent(name, metrics.asHashMap());
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+      // An unavailable reporter must not interrupt the worker.
+    }
   }
 
   @CalledByNative

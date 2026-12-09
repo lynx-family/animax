@@ -65,6 +65,11 @@ public class AnimaXResourceLoader {
   }
 
   @CalledByNative
+  private static String getSettingValue(String key) {
+    return AnimaXCache.getSettingValue(key);
+  }
+
+  @CalledByNative
   public static String getCacheDirectory() {
     Context context = AnimaX.inst().getAppContext();
     if (null == context) {
