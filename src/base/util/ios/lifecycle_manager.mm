@@ -4,6 +4,8 @@
 
 #include "src/base/util/ios/lifecycle_manager.h"
 
+#import <AnimaX/AnimaXMonitorService.h>
+#import <AnimaX/AnimaXServiceCenter.h>
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include "base/include/no_destructor.h"
@@ -56,6 +58,14 @@ bool ShouldNotifyPlayer(::AnimaXPlayer *player, UIScene *scene) {
   }
 }
 
+void SetCacheExpirationDays(NSString *days) {
+  const char *bytes = [days isKindOfClass:NSString.class] ? days.UTF8String : nullptr;
+  if (bytes) {
+    expired_cache::SetExpirationDays(
+        std::string(bytes, [days lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
+  }
+}
+
 expired_cache::Request IOSCacheRequest() {
   return {[]() -> std::string {
             @autoreleasepool {
@@ -79,6 +89,7 @@ bool IOSCacheCleanupEnabled() {
   // A writer and a sweep must agree on the setting for the process lifetime.
   static const bool enabled = []() -> bool {
     NSString *key = @"ANIMAX_ENABLE_CACHE_CLEANUP";
+    NSString *daysKey = @"ANIMAX_CACHE_EXPIRATION_DAYS";
     Class services = NSClassFromString(@"LynxServices");
     Protocol *protocol = NSProtocolFromString(@"LynxServiceTrailProtocol");
     if (protocol && [services respondsToSelector:@selector(getInstanceWithProtocol:)]) {
@@ -86,11 +97,17 @@ bool IOSCacheCleanupEnabled() {
           [(Class<AnimaXCacheTrail>)services getInstanceWithProtocol:protocol];
       if ([trail respondsToSelector:@selector(stringValueForTrailKey:)]) {
         NSString *value = [trail stringValueForTrailKey:key];
-        return [value isKindOfClass:NSString.class] &&
-               ([value isEqualToString:@"1"] || [value.lowercaseString isEqualToString:@"true"]);
+        if (![value isKindOfClass:NSString.class] ||
+            !([value isEqualToString:@"1"] || [value.lowercaseString isEqualToString:@"true"]))
+          return false;
+        SetCacheExpirationDays([trail stringValueForTrailKey:daysKey]);
+        return true;
       }
     }
-    return [[NSUserDefaults standardUserDefaults] boolForKey:key];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![defaults boolForKey:key]) return false;
+    SetCacheExpirationDays([defaults stringForKey:daysKey]);
+    return true;
   }();
   return enabled;
 }
@@ -103,6 +120,21 @@ LifecycleManager &LifecycleManager::Instance() {
 LifecycleManager::LifecycleManager() {
   // EnsureCacheDirectory also initializes this manager for preload-only use.
   expired_cache::CacheStartMillis();
+  expired_cache::SetReporter([](const char *name, const expired_cache::SweepMetrics &metrics) {
+    @autoreleasepool {
+      NSString *eventName = @(name);
+      NSMutableDictionary *props = [NSMutableDictionary dictionary];
+      for (const auto &[key, value] : metrics) props[@(key)] = @(value);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        id<AnimaXMonitorService> monitor =
+            (id<AnimaXMonitorService>)[[AnimaXServiceCenter sharedInstance]
+                getService:@protocol(AnimaXMonitorService)];
+        if ([monitor respondsToSelector:@selector(reportWithName:params:)]) {
+          [monitor reportWithName:eventName params:props];
+        }
+      });
+    }
+  });
   application_lifecycle_listeners_ = [NSHashTable weakObjectsHashTable];
   // Ensure the callback runs on main thread to avoid threading issues.
   listeners_ = [NSHashTable weakObjectsHashTable];

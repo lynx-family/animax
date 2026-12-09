@@ -60,10 +60,11 @@ ZipAlphaVideoModelLoader::Ptr ZipAlphaVideoModelLoader::MakePipeline(
 
   // Step 2: Independent loading keeps validated configuration without preparing
   // video. The legacy path still builds the complete model from local media.
-  auto raw_data_to_model = MakeLambdaLoader<ZipCompositionModelTask,
-                                            CompositionModelResponse>(
+  using Task = ZipCompositionModelTask;
+  auto raw_data_to_model = MakeLambdaLoader<Task, CompositionModelResponse>(
       [weak_model_loader](ZipCompositionModelTask task, auto callback) mutable {
         auto raw_data = std::move(task.json_data);
+        const char* data = static_cast<const char*>(raw_data->Data());
         const auto unzip_folder_path = task.response.base_uri;
         const auto config_json_file_path_str =
             ConcatFilePaths(unzip_folder_path, kConfigJSONFileName);
@@ -72,8 +73,8 @@ ZipAlphaVideoModelLoader::Ptr ZipAlphaVideoModelLoader::MakePipeline(
             config_json_file_path_str);
         if (task.request.model_only) {
           auto config = AlphaPlayerAssetParser::ParseConfig(
-              task.response.base_uri,
-              static_cast<const char*>(raw_data->Data()), raw_data->Length());
+              task.response.base_uri, data, raw_data->Length(),
+              task.response.zip_parent);
           CompositionModelLoader::OnResourceLoaderTraceEvent(
               weak_model_loader, TraceEventType::kParseCompositionEnd,
               config_json_file_path_str);
@@ -88,8 +89,9 @@ ZipAlphaVideoModelLoader::Ptr ZipAlphaVideoModelLoader::MakePipeline(
           return;
         }
         auto model = AlphaPlayerAssetParser::Parse(
-            task.response.base_uri, static_cast<const char*>(raw_data->Data()),
-            raw_data->Length(), task.request.scale, task.request.enable_audio);
+            task.response.base_uri, data, raw_data->Length(),
+            task.request.scale, task.request.enable_audio,
+            task.response.zip_parent);
         CompositionModelLoader::OnResourceLoaderTraceEvent(
             weak_model_loader, TraceEventType::kParseCompositionEnd,
             config_json_file_path_str);

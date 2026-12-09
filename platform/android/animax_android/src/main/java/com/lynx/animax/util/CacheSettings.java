@@ -45,6 +45,24 @@ final class CacheSettings {
     }
   }
 
+  // Empty means unset. Null means a lookup failed and no service returned a value.
+  @Nullable
+  static String readValue(String key) {
+    boolean failed = false;
+    for (ServiceScope scope : new ServiceScope[] {ServiceScope.DEFAULT, LYNX}) {
+      try {
+        String value = readService(
+            AnimaXServiceCenter.inst().getService(scope, IAnimaXSettingService.class), key);
+        if (value != null) {
+          return value;
+        }
+      } catch (RuntimeException | LinkageError unavailable) {
+        failed = true;
+      }
+    }
+    return failed ? null : "";
+  }
+
   @Nullable
   private static String readService(@Nullable IAnimaXSettingService service, String key) {
     if (service == null) {

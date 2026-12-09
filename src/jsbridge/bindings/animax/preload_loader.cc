@@ -288,6 +288,7 @@ Napi::Value LoadComposition(const Napi::CallbackInfo& info) {
             }
             load_info.source.main_uri = std::move(result.main_uri);
             load_info.source.base_uri = std::move(result.base_uri);
+            load_info.source.zip_parent = std::move(result.zip_parent);
             // AlphaPlayer packages retain only validated configuration here.
             // Accounting starts when prepared payloads are added.
             callback->Complete(

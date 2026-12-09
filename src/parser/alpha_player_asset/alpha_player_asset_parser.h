@@ -31,7 +31,8 @@ class AlphaPlayerAssetParser final {
   // Reads configuration without preparing media. The final model still needs
   // the independently prepared video's frame count, frame rate and dimensions.
   static std::shared_ptr<const AlphaPlayerConfig> ParseConfig(
-      const std::string &unzip_path, const char *config, size_t length);
+      const std::string &unzip_path, const char *config, size_t length,
+      const std::string &zip_parent = {});
 
   // Builds a fresh timeline without loading media or modifying either asset.
   // The caller first validates the description with
@@ -43,10 +44,10 @@ class AlphaPlayerAssetParser final {
       const std::shared_ptr<AudioAsset> &audio, float scale,
       bool enable_audio = false);
 
-  static std::shared_ptr<CompositionModel> Parse(const std::string &unzip_path,
-                                                 const char *config,
-                                                 size_t length, float scale,
-                                                 bool enable_audio = false);
+  static std::shared_ptr<CompositionModel> Parse(
+      const std::string &unzip_path, const char *config, size_t length,
+      float scale, bool enable_audio = false,
+      const std::string &zip_parent = {});
 };
 
 }  // namespace animax
