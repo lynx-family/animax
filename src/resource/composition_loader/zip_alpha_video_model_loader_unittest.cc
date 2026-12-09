@@ -91,6 +91,15 @@ TEST(ZipAlphaVideoModelLoaderTest, LoadFromJSONString) {
                });
 }
 
+TEST(ZipAlphaVideoModelLoaderTest, InvalidAssetFieldTypes) {
+  for (const std::string config :
+       {R"({"portrait":{"path":null}})", R"({"portrait":{"path":123}})",
+        R"({"portrait":{"aFrame":[0,null,1,1]}})"}) {
+    EXPECT_EQ(nullptr, AlphaPlayerAssetParser::Parse(
+                           base_uri_str, config.data(), config.size(), 1.f));
+  }
+}
+
 TEST(ZipAlphaVideoModelLoaderTest, LoadFromCorruptedData) {
   auto mock_loader = std::make_shared<MockResourceLoader>();
   EXPECT_CALL(*mock_loader, Load(_, _))

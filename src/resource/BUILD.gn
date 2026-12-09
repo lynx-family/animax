@@ -115,6 +115,7 @@ animax_source_set("resource") {
     sources += [
       "resource_loader/harmony/resource_loader_harmony.cc",
       "resource_loader/harmony/resource_loader_harmony.h",
+      "resource_loader/harmony/unzip_directory.h",
       "resource_loader/harmony/unzip_loader_harmony.cc",
       "resource_loader/harmony/unzip_loader_harmony.h",
       "resource_loader/unzip_util.cc",

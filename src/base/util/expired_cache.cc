@@ -27,8 +27,11 @@ namespace lynx {
 namespace animax {
 namespace expired_cache {
 namespace {
+std::atomic<Reporter> g_reporter{nullptr};
 constexpr unsigned kMaxDirectoryDepth = 48;
-constexpr int64_t kThreeDaysMs = 3LL * 24 * 60 * 60 * 1000;
+constexpr int kDefaultDays = 3;
+constexpr int64_t kMillisPerDay = 24LL * 60 * 60 * 1000;
+std::atomic<int> g_expiration_days{kDefaultDays};
 constexpr char kTrash[] = ".sdk-trash-v1";
 constexpr char kScratch[] = ".sdk-temporary-v1";
 
@@ -107,19 +110,33 @@ bool Expired(int parent, const char* name, const struct stat& s, int64_t cutoff,
   });
 }
 
+struct SweepStats {
+  int64_t bytes = 0;
+  int64_t count = 0;
+
+  bool Unlink(int parent, const char* name, const struct stat& info) {
+    if (unlinkat(parent, name, 0) != 0) return false;
+    if (S_ISREG(info.st_mode)) {
+      bytes += info.st_size;
+      ++count;
+    }
+    return true;
+  }
+};
+
 bool RemoveDetached(int parent, const char* name, const Enabled& enabled,
-                    unsigned depth) {
+                    unsigned depth, SweepStats& stats) {
   if (!enabled()) return false;
   struct stat s {};
   if (!Stat(parent, name, s)) return errno == ENOENT;
-  if (!S_ISDIR(s.st_mode)) return unlinkat(parent, name, 0) == 0;
+  if (!S_ISDIR(s.st_mode)) return stats.Unlink(parent, name, s);
   if (depth >= kMaxDirectoryDepth) return false;
   auto dir = OpenDir(parent, name);
   if (!dir) return false;
   const int fd = dirfd(dir.get());
   auto inside = [&] { return enabled() && StillAt(parent, name, fd); };
   if (!Each(dir.get(), inside, [&](const char* child) {
-        return RemoveDetached(fd, child, inside, depth + 1);
+        return RemoveDetached(fd, child, inside, depth + 1, stats);
       }))
     return false;
   return inside() && unlinkat(parent, name, AT_REMOVEDIR) == 0;
@@ -225,6 +242,20 @@ bool Schedule(Request request, bool manual) {
 
 }  // namespace
 
+void SetReporter(Reporter reporter) { g_reporter.store(reporter); }
+
+bool SetExpirationDays(const std::string& value, bool allow_default) {
+  // Nine decimal digits fit in int and in int64_t after conversion to ms.
+  int days = 0;
+  if (value.size() <= 9 &&
+      value.find_first_not_of("0123456789") == std::string::npos) {
+    for (char c : value) days = days * 10 + (c - '0');
+  }
+  if (!days && !allow_default) return false;
+  g_expiration_days.store(days > 0 ? days : kDefaultDays);
+  return true;
+}
+
 int64_t CacheStartMillis() {
   static const int64_t start_ms = WallTimeMillis();
   return start_ms;
@@ -251,12 +282,15 @@ void OnAppForeground() {
 
 bool Sweep(const std::string& app_cache, int64_t start_ms, int64_t now_ms,
            const Enabled& enabled, const Commit& commit, Layout layout) {
-  if (app_cache.size() < 2 || app_cache[0] != '/' || now_ms <= kThreeDaysMs ||
+  const int64_t ttl = g_expiration_days.load() * kMillisPerDay;
+  if (app_cache.size() < 2 || app_cache[0] != '/' || now_ms <= ttl ||
       start_ms <= 0 || start_ms > now_ms || !enabled())
     return false;
+  const auto start = std::chrono::steady_clock::now();
+  SweepStats stats;
   auto system_cache = OpenDir(AT_FDCWD, app_cache.c_str());
   if (!system_cache) return false;
-  const char* owned = layout == Layout::kIOS ? kIOSCacheDirectory : "animax";
+  const char* owned = OwnedDirectory(layout);
   const char* group = layout == Layout::kIOS ? kIOSPackages : kScratch;
   auto base = OpenDir(dirfd(system_cache.get()), owned);
   if (!base) return false;
@@ -272,10 +306,10 @@ bool Sweep(const std::string& app_cache, int64_t start_ms, int64_t now_ms,
   bool trash_scanned = Each(trash.get(), inside_trash, [&](const char* name) {
     struct stat s {};
     if (TrashEntry(name) && Stat(trash_fd, name, s) && S_ISDIR(s.st_mode))
-      RemoveDetached(trash_fd, name, inside_trash, 0);
+      RemoveDetached(trash_fd, name, inside_trash, 0, stats);
     return true;
   });
-  int64_t cutoff = std::min(start_ms, now_ms - kThreeDaysMs);
+  int64_t cutoff = std::min(start_ms, now_ms - ttl);
   auto scan = [&](DIR* container, bool top) {
     int fd = dirfd(container);
     return Each(container, enabled, [&](const char* name) {
@@ -301,7 +335,7 @@ bool Sweep(const std::string& app_cache, int64_t start_ms, int64_t now_ms,
       };
       if (S_ISREG(original.st_mode)) {
         guarded([&] {
-          if (unchanged()) unlinkat(fd, name, 0);
+          if (unchanged()) stats.Unlink(fd, name, original);
         });
         return true;
       }
@@ -325,19 +359,32 @@ bool Sweep(const std::string& app_cache, int64_t start_ms, int64_t now_ms,
             true);
       }
       if (moved) {
-        RemoveDetached(trash_fd, target.c_str(), inside_trash, 0);
+        RemoveDetached(trash_fd, target.c_str(), inside_trash, 0, stats);
       } else if (inside_trash()) {
         unlinkat(trash_fd, target.c_str(), AT_REMOVEDIR);
       }
       return true;
     });
   };
-  if (!scan(base.get(), true) || !enabled()) return false;
-  auto packages = OpenDir(root_fd, group);
-  // The optional container may not have been created yet.
-  bool packages_scanned =
-      packages ? scan(packages.get(), false) : errno == ENOENT;
-  return trash_scanned && packages_scanned && inside_trash();
+  bool scanned = scan(base.get(), true) && enabled();
+  if (scanned) {
+    auto packages = OpenDir(root_fd, group);
+    // The optional container may not have been created yet.
+    scanned = packages ? scan(packages.get(), false) : errno == ENOENT;
+  }
+  const bool completed = trash_scanned && scanned && inside_trash();
+  if (auto report = g_reporter.load()) {
+    const std::chrono::duration<double, std::milli> elapsed =
+        std::chrono::steady_clock::now() - start;
+    const SweepMetrics metrics{{
+        {"deleted_bytes", static_cast<double>(stats.bytes)},
+        {"deleted_count", static_cast<double>(stats.count)},
+        {"duration_ms", elapsed.count()},
+        {"interrupted", !completed && !enabled() ? 1.0 : 0.0},
+    }};
+    report("animax_cache_cleanup", metrics);
+  }
+  return completed;
 }
 }  // namespace expired_cache
 }  // namespace animax

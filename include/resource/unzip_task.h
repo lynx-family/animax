@@ -18,6 +18,8 @@ struct UnzipRequest {
 
 struct UnzipResponse {
   std::string path;
+  // Only populated when extraction moved away from the source ZIP.
+  std::string zip_parent{};
 };
 
 }  // namespace animax

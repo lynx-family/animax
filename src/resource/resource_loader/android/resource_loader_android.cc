@@ -34,6 +34,18 @@ static std::string ReadCacheDirectory(JNIEnv* env) {
                    env, directory.Get());
 }
 
+static bool LoadExpirationDays(JNIEnv* env) {
+  using lynx::base::android::JNIConvertHelper;
+  auto key = JNIConvertHelper::ConvertToJNIStringUTF(
+      env, "ANIMAX_CACHE_EXPIRATION_DAYS");
+  if (key.IsNull()) return false;
+  auto value = Java_AnimaXResourceLoader_getSettingValue(env, key.Get());
+  if (value.IsNull()) return false;
+  auto days = JNIConvertHelper::ConvertToString(env, value.Get());
+  // Only a missing setting may fall back to the default retention.
+  return lynx::animax::expired_cache::SetExpirationDays(days, days.empty());
+}
+
 static std::mutex& CachePackageMutex() {
   static std::mutex mutex;
   return mutex;
@@ -64,6 +76,7 @@ static lynx::animax::expired_cache::Request AndroidCacheRequest(bool manual) {
             if (slash == std::string::npos ||
                 path.compare(slash, std::string::npos, "/animax") != 0)
               return {};
+            if (!LoadExpirationDays(worker)) return {};
             return path.substr(0, slash);
           },
           [](const std::function<void()>& mutation, bool try_only) {
