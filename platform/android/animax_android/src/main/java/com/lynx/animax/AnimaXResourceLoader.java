@@ -15,6 +15,7 @@ import android.system.OsConstants;
 import androidx.annotation.RestrictTo;
 import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.util.AnimaX;
+import com.lynx.animax.util.AnimaXCache;
 import com.lynx.animax.util.AnimaXLog;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -45,13 +46,37 @@ public class AnimaXResourceLoader {
     return sTemporaryCacheMode;
   }
 
+  // Only legacy extraction can recreate a missing directory at the same path.
+  @androidx.annotation.Keep
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static native boolean nativeRenewCachePackage(String path, boolean allowMissing);
+
+  @androidx.annotation.Keep
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static native void nativeOnAppStateChanged(boolean background, boolean enabled);
+
+  @androidx.annotation.Keep
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static native boolean nativeRequestManualSweep();
+
+  @CalledByNative
+  private static boolean isCacheCleanupEnabled(boolean manual) {
+    return AnimaXCache.isCacheCleanupEnabled(manual);
+  }
+
   @CalledByNative
   public static String getCacheDirectory() {
     Context context = AnimaX.inst().getAppContext();
     if (null == context) {
       return null;
     }
-    File cacheDir = context.getCacheDir();
+    File cacheDir;
+    try {
+      cacheDir = context.getCacheDir();
+    } catch (RuntimeException unavailable) {
+      // Application storage may not yet be accessible.
+      return null;
+    }
     if (null == cacheDir) {
       return null;
     }
@@ -94,30 +119,41 @@ public class AnimaXResourceLoader {
   @CalledByNative
   private static String createTemporaryResourceFile(boolean zip) {
     TemporaryCacheMode mode = sTemporaryCacheMode;
-    if (mode != TemporaryCacheMode.ZIP_AND_AUDIO && !(zip && mode == TemporaryCacheMode.ZIP_ONLY)) {
+    boolean managed = zip
+        ? AnimaXCache.isTemporaryZipCleanupEnabled(mode != TemporaryCacheMode.DISABLED)
+        : mode == TemporaryCacheMode.ZIP_AND_AUDIO;
+    if (!managed) {
       return null;
     }
 
-    File directory = prepareTemporaryCacheDirectory();
-    String prefix = getTemporaryCachePrefix() + (zip ? "zip_" : "audio_");
-    if (directory == null) {
-      if (!zip) {
-        return null;
-      }
-      String cachePath = getCacheDirectory();
-      if (cachePath == null) {
-        return "";
-      }
-      directory = new File(cachePath);
-      prefix = "tmp_zip_";
-    }
-
     try {
-      return File.createTempFile(prefix, zip ? ".zip" : "", directory).getAbsolutePath();
+      return createTemporaryFile(prepareTemporaryCacheDirectory(), zip);
     } catch (IOException | SecurityException e) {
       AnimaXLog.e(TAG, "Failed to create a temporary resource file: " + e);
       return "";
     }
+  }
+
+  private static String createTemporaryFile(File directory, boolean zip) throws IOException {
+    if (directory != null) {
+      String prefix = getTemporaryCachePrefix() + (zip ? "zip_" : "audio_");
+      try {
+        return File.createTempFile(prefix, zip ? ".zip" : "", directory).getAbsolutePath();
+      } catch (IOException e) {
+        // The host may have removed the scratch directory after preparation.
+        if (!zip || directory.exists()) {
+          throw e;
+        }
+      }
+    }
+    if (!zip) {
+      return null;
+    }
+    String cachePath = getCacheDirectory();
+    if (cachePath == null) {
+      return "";
+    }
+    return File.createTempFile("tmp_zip_", ".zip", new File(cachePath)).getAbsolutePath();
   }
 
   private static File prepareTemporaryCacheDirectory() {
