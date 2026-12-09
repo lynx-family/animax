@@ -6,6 +6,9 @@
 #include "src/base/log/log.h"
 #include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
+#include "src/base/util/expired_cache.h"
+#include "src/base/util/ios/cache_package_guard.h"
+#include "src/base/util/ios/lifecycle_manager.h"
 #include "src/resource/resource_loader.h"
 
 #import <Accelerate/Accelerate.h>
@@ -270,9 +273,11 @@ bool TryCreateDirectory(NSString* directory) {
 }
 
 std::string EnsureCacheDirectory() {
+  // A preload can write cache entries before the first player is created.
+  if (IOSCacheCleanupEnabled()) LifecycleManager::Instance();
   NSString* cache_directory =
       [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) lastObject]
-          stringByAppendingPathComponent:@"com.bytedance.animax.caches"];
+          stringByAppendingPathComponent:@(expired_cache::kIOSCacheDirectory)];
   if ([cache_directory length] == 0) {
     return std::string{};
   }
@@ -314,6 +319,11 @@ std::string GetTempFilePathForUrl(const std::string& url, const std::string& fal
 
 bool WriteNSDataToFile(NSData* data, const std::string& path) {
   NSString* path_ns_string = [NSString stringWithUTF8String:path.data()];
+  // Serialize publication against the sweep's final stat and unlink.
+  std::shared_lock<std::shared_timed_mutex> guard;
+  if (IOSCacheCleanupEnabled()) {
+    guard = std::shared_lock<std::shared_timed_mutex>(IOSPackageMutex());
+  }
   if (![data writeToFile:path_ns_string atomically:YES]) {
     ANIMAX_LOGE("Failed to write to file: " << path);
     return false;
