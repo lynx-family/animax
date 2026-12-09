@@ -159,14 +159,6 @@ animax_source_set("skity") {
             "cmake::configd",
             "$skity_target_name::skity",
           ] ]
-      if (!is_ios) {
-        find_and_link_packages += [ [
-              skity_target_name,
-              [],
-              "cmake::configd",
-              "$skity_target_name::capi",
-            ] ]
-      }
     }
   }
 }

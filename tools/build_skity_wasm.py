@@ -30,7 +30,6 @@ def main():
     )
     out_dir = os.path.join(skity_dir, "out/cmake_wasm")
     libraries = {
-        "libskity-capi.a": "module/capi/libskity-capi.a",
         "libskity.a": "libskity.a",
         "libwgsl-cross.a": "module/wgx/libwgsl-cross.a",
         "libjsoncpp.a": "third_party/jsoncpp/src/lib_json/libjsoncpp.a",
@@ -50,7 +49,7 @@ def main():
     ], cwd=skity_dir)
     run([
         "cmake", "--build", out_dir,
-        "--target", "skity", "skity-capi", "--parallel", "6",
+        "--target", "skity", "--parallel", "6",
     ], cwd=skity_dir)
     os.makedirs(output_lib_root, exist_ok=True)
     for name, relative_path in libraries.items():

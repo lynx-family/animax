@@ -19,6 +19,8 @@ textra_shared_sources = [
   "textra_handle.h",
   "textra_include.h",
   "textra_line_metrics.h",
+  "textra_skity_font_metrics.h",
+  "textra_skity_font_source.cc",
   "textra_skity_font_source.h",
   "textra_skity_paint.h",
 ]
@@ -42,10 +44,7 @@ animax_source_set("textra") {
     sources -= [ "textra_font_manager_factory.cc" ]
   }
 
-  include_dirs = [
-    "$textra_search_path/public",
-    "$skity_search_path/module/capi/include",
-  ]
+  include_dirs = [ "$textra_search_path/public" ]
   deps = [ "../../render:skity" ]
 
   if (!is_harmony) {
@@ -71,10 +70,7 @@ if (is_wasm) {
 
     cflags = [ "-fPIC" ]
     cflags_cc = [ "-fno-exceptions" ]
-    include_dirs = [
-      "$textra_search_path/public",
-      "$skity_search_path/module/capi/include",
-    ]
+    include_dirs = [ "$textra_search_path/public" ]
     deps = [ "$textra_build_root/src:capi" ]
   }
 }
