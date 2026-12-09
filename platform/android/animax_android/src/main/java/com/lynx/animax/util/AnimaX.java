@@ -4,6 +4,7 @@
 package com.lynx.animax.util;
 
 import android.content.Context;
+import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import com.lynx.animax.base.INativeLibraryLoader;
 import java.lang.reflect.Method;
@@ -65,6 +66,11 @@ public class AnimaX {
 
   public Context getAppContext() {
     return mAppContext;
+  }
+
+  @Nullable
+  String readCacheSetting(String key) {
+    return CacheSettings.readRegistered(key);
   }
 
   public float getDensity() {
@@ -135,6 +141,7 @@ public class AnimaX {
     if (mAppContext == null && appContext != null) {
       mAppContext = appContext;
       DeviceUtil.initDeviceLowDensity(getDensity());
+      AnimaXCacheLifecycle.register(appContext);
     }
   }
 

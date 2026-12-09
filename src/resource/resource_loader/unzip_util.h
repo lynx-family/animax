@@ -34,7 +34,8 @@ class UnzipUtil {
   // Like UnzipToPath, but tells a failure apart from an extraction that
   // stopped at a record the parser does not recognize.
   static UnzipResult Unzip(const std::string& src_path,
-                           const std::string& target_path);
+                           const std::string& target_path,
+                           bool (*check_entry)(std::string&) = nullptr);
 
  private:
   // Recursively create directories

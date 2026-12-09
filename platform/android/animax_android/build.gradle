@@ -182,6 +182,7 @@ task configGnCompileParas {
 
 dependencies {
     implementation project.ext.appcompat
+    implementation 'androidx.lifecycle:lifecycle-process:2.2.0'
     implementation "org.lynxsdk.lynx:skity-native:${project.ext.SKITY_VERSION}"
     implementation "org.lynxsdk.lynx:lynx-base:${project.ext.LYNX_VERSION}"
     implementation "org.lynxsdk.lynx:lynx-trace:${project.ext.LYNX_VERSION}"

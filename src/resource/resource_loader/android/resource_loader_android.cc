@@ -17,7 +17,33 @@
 #include "src/base/log/log.h"
 #include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
+#include "src/base/util/expired_cache.h"
 #include "src/resource/resource_loader/android/transform_loaders_util.h"
+
+static jboolean ScheduleCacheSweep(JNIEnv*, jclass, jboolean manual) {
+  return lynx::animax::expired_cache::Schedule(
+      {[manual]() -> std::string {
+         auto* worker = lynx::base::android::AttachCurrentThread();
+         auto root =
+             Java_AnimaXResourceLoader_getAppCacheForSweep(worker, manual);
+         return root.IsNull()
+                    ? std::string{}
+                    : lynx::base::android::JNIConvertHelper::ConvertToString(
+                          worker, root.Get());
+       },
+       [](const std::function<void()>& mutation, bool try_only) {
+         auto* worker = lynx::base::android::AttachCurrentThread();
+         if (Java_AnimaXResourceLoader_lockCachePackage(worker, try_only)) {
+           mutation();
+           Java_AnimaXResourceLoader_unlockCachePackage(worker);
+         }
+       }},
+      manual);
+}
+
+static void CancelCacheSweep(JNIEnv*, jclass) {
+  lynx::animax::expired_cache::Cancel();
+}
 
 namespace animax {
 namespace jni {

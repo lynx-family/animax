@@ -5,30 +5,26 @@
 package com.lynx.animax.util;
 
 import android.content.Context;
-import android.os.Build;
-import android.os.Process;
-import android.os.SystemClock;
-import android.system.Os;
-import android.system.OsConstants;
 import androidx.annotation.RestrictTo;
 import com.lynx.animax.AnimaXResourceLoader;
 import com.lynx.animax.AnimaXResourceLoader.TemporaryCacheMode;
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
-import java.io.IOException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /** Controls temporary ZIP release and idle-time cache expiration. */
 public final class AnimaXZipCache {
   private static final String TAG = "AnimaXZipCache";
-  private static final AtomicBoolean sCleanupRunning = new AtomicBoolean();
+  private static final ThreadPoolExecutor sWorker = new ThreadPoolExecutor(
+      0, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> new Thread(task, TAG));
   private static volatile boolean sFullCacheCleanupEnabled;
 
   private AnimaXZipCache() {}
 
   /**
-   * Releases SDK-owned temporary ZIPs after extraction. Disabled by default.
+   * Fallback for temporary ZIP release when the SDK cleanup setting is absent.
    * Call before loading resources. In-flight loads still release their ZIPs after disabling.
    */
   public static void setCleanupEnabled(boolean enabled) {
@@ -37,17 +33,65 @@ public final class AnimaXZipCache {
   }
 
   /**
-   * Enables three-day expiration across the entire AnimaX cache, including published packages.
+   * Fallback for manual cache expiration when the SDK cleanup setting is absent.
    * Disabled by default. Configure before resource loading. Enable only if the host can rebuild
    * everything under cache/animax and coordinates cleanup with other users of the directory.
    */
   public static void setFullCacheCleanupEnabled(boolean enabled) {
     sFullCacheCleanupEnabled = enabled;
+    if (!enabled && !isFullCacheCleanupEnabled()) {
+      onAppForeground();
+    }
   }
 
   @RestrictTo(RestrictTo.Scope.LIBRARY)
   public static boolean isFullCacheCleanupEnabled() {
-    return sFullCacheCleanupEnabled;
+    return isTemporaryZipCleanupEnabled(sFullCacheCleanupEnabled);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static boolean isTemporaryZipCleanupEnabled(boolean fallback) {
+    Boolean setting = CacheSettings.cleanup;
+    return setting != null ? setting : fallback;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static boolean isDirectoryDeduplicationEnabled(boolean fallback) {
+    Boolean setting = CacheSettings.deduplication;
+    return setting != null ? setting : fallback;
+  }
+
+  static Future<?> refreshSettingsAsync() {
+    return sWorker.submit(CacheSettings::refresh);
+  }
+
+  static void onAppForeground() {
+    if (AnimaX.inst().hasInitialized()) {
+      AnimaXResourceLoader.nativeCancelCacheSweep();
+    }
+  }
+
+  static void onAppBackground() {
+    if (AnimaX.inst().hasInitialized()) {
+      AnimaXResourceLoader.nativeScheduleCacheSweep(false);
+    }
+  }
+
+  // Called on the native maintenance worker, including for manual scans.
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static String getAppCacheForSweep(boolean manual) {
+    CacheSettings.refresh();
+    if (!(manual ? isFullCacheCleanupEnabled() : Boolean.TRUE.equals(CacheSettings.cleanup))) {
+      return null;
+    }
+    Context context = AnimaX.inst().getAppContext();
+    try {
+      File cacheDir = context == null ? null : context.getCacheDir();
+      return cacheDir == null ? null : cacheDir.getAbsolutePath();
+    } catch (RuntimeException unavailable) {
+      // A host Context may not yet have access to application storage.
+      return null;
+    }
   }
 
   /**
@@ -59,54 +103,8 @@ public final class AnimaXZipCache {
    * @return whether a scan was scheduled
    */
   public static boolean cleanupLegacyCacheAsync() {
-    if (!sFullCacheCleanupEnabled || !AnimaX.inst().hasInitialized()) {
-      return false;
-    }
-    Context context = AnimaX.inst().getAppContext();
-    if (context == null || !sCleanupRunning.compareAndSet(false, true)) {
-      return false;
-    }
-
-    new Thread(() -> {
-      try {
-        File parent = context.getCacheDir();
-        if (parent != null) {
-          long now = System.currentTimeMillis();
-          ExpiredCacheCleaner.cleanExpiredCache(new File(parent, "animax"), processStartMillis(now),
-              now, () -> sFullCacheCleanupEnabled);
-        }
-      } catch (RuntimeException e) {
-        AnimaXLog.e(TAG, "Unable to scan SDK cache: " + e);
-      } finally {
-        sCleanupRunning.set(false);
-      }
-    }, "AnimaXZipCache").start();
-    return true;
-  }
-
-  private static long processStartMillis(long now) {
-    long start;
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-      start = Process.getStartElapsedRealtime();
-    } else {
-      // Android 5 and 6 expose the process start through field 22 of /proc/self/stat.
-      try (BufferedReader reader = new BufferedReader(new FileReader("/proc/self/stat"))) {
-        String stat = reader.readLine();
-        int end = stat == null ? -1 : stat.lastIndexOf(')');
-        if (end < 0) {
-          return 0;
-        }
-        String[] fields = stat.substring(end + 1).trim().split(" +", 21);
-        long ticksPerSecond = Os.sysconf(OsConstants._SC_CLK_TCK);
-        if (fields.length < 20 || ticksPerSecond <= 0) {
-          return 0;
-        }
-        start = Long.parseLong(fields[19]) * 1000 / ticksPerSecond;
-      } catch (IOException | NumberFormatException | SecurityException e) {
-        return 0;
-      }
-    }
-    long elapsed = SystemClock.elapsedRealtime();
-    return start > 0 && start <= elapsed ? now - (elapsed - start) : 0;
+    return isFullCacheCleanupEnabled() && AnimaX.inst().hasInitialized()
+        && AnimaX.inst().getAppContext() != null
+        && AnimaXResourceLoader.nativeScheduleCacheSweep(true);
   }
 }
