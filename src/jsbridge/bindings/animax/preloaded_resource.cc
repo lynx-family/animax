@@ -2,6 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+// preload_napi_unittest.cc tests what JS observes from this file. Update its
+// cases when that behavior changes.
+
 #include "src/jsbridge/bindings/animax/preloaded_resource.h"
 
 #include <algorithm>
