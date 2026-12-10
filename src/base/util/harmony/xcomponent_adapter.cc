@@ -4,6 +4,8 @@
 
 #include "src/base/util/harmony/xcomponent_adapter.h"
 
+#include <utility>
+
 #include "src/base/log/log.h"
 
 namespace lynx {
@@ -51,7 +53,8 @@ void XComponentAdapter::RegisterCallback(OH_NativeXComponent *xcomponent,
 void XComponentAdapter::UnregisterCallback(OH_NativeXComponent *xcomponent) {
   ANIMAX_LOGI(
       "XComponentAdapter::UnregisterCallback with component: " << xcomponent);
-  OH_NativeXComponent_RegisterCallback(xcomponent, nullptr);
+  // Keep the singleton callback registered so OnSurfaceDestroyed still removes
+  // and invalidates the window gate after the listener unregisters.
   callback_map_.erase(xcomponent);
 }
 
@@ -61,6 +64,10 @@ void XComponentAdapter::OnSurfaceCreated(OH_NativeXComponent *component,
               << component << " window: " << window)
   auto iter = callback_map_.find(component);
   if (iter != callback_map_.end()) {
+    if (window) {
+      std::lock_guard<std::mutex> lock(gates_mutex_);
+      window_gates_[window] = std::make_shared<SurfaceGate>();
+    }
     iter->second->OnSurfaceCreated(component, window);
   } else {
     ANIMAX_LOGE("XComponentAdapter::OnSurfaceCreated: listener not found");
@@ -83,12 +90,31 @@ void XComponentAdapter::OnSurfaceDestroyed(OH_NativeXComponent *component,
                                            void *window) {
   ANIMAX_LOGI("XComponentAdapter::OnSurfaceDestroyed with component: "
               << component << " window: " << window)
+  std::shared_ptr<SurfaceGate> gate;
+  {
+    std::lock_guard<std::mutex> lock(gates_mutex_);
+    auto gate_it = window_gates_.find(window);
+    if (gate_it != window_gates_.end()) {
+      gate = std::move(gate_it->second);
+      window_gates_.erase(gate_it);
+    }
+  }
+  if (gate) {
+    gate->Invalidate();
+  }
   auto iter = callback_map_.find(component);
   if (iter != callback_map_.end()) {
     iter->second->OnSurfaceDestroyed(component, window);
   } else {
     ANIMAX_LOGE("XComponentAdapter::OnSurfaceDestroyed: listener not found");
   }
+}
+
+std::shared_ptr<XComponentAdapter::SurfaceGate>
+XComponentAdapter::FindSurfaceGate(void *window) {
+  std::lock_guard<std::mutex> lock(gates_mutex_);
+  auto iter = window_gates_.find(window);
+  return iter != window_gates_.end() ? iter->second : nullptr;
 }
 
 }  // namespace animax
