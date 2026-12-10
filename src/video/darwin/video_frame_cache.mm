@@ -31,8 +31,9 @@ void VideoFrameCache::Add(int32_t presentation_index, CVPixelBufferRef pixel_buf
   frames_[presentation_index] = std::make_unique<VideoFrame>(pixel_buffer, texture_cache_ref_);
 }
 
-bool VideoFrameCache::Contains(int32_t presentation_index) const {
-  return frames_.count(presentation_index) > 0;
+VideoFrame *VideoFrameCache::Find(int32_t presentation_index) {
+  auto it = frames_.find(presentation_index);
+  return it == frames_.end() ? nullptr : it->second.get();
 }
 
 std::unique_ptr<VideoFrame> VideoFrameCache::Evict(int32_t presentation_index) {

@@ -187,10 +187,8 @@ bool AnimaXPlayer::RenewCompositionReceiver() {
   if (completion) {
     completion(false, "InstanceMismatch", "The list item was reused");
   }
-  // With installed_id cleared, the previous item's pauses no longer reach the
-  // Renderer, so pause its audio here. This task runs before the next item's
-  // binding can commit.
-  renderer_actor_->Act([](auto& renderer) { renderer->OnPause(); });
+  // Stop the old item's media before the next binding can commit.
+  renderer_actor_->Act([](auto& renderer) { renderer->OnReceiverRenewed(); });
   // Its frames are no longer drawn either, so stop the clock that requests
   // them. The next item's installation reaches the controller after this task.
   controller_actor_->Act(
@@ -576,15 +574,18 @@ void AnimaXPlayer::LoadAssetsWithCallback(
                                          auto& controller) { completion(); });
       return;
     }
-    player->LoadCompositionAssets(std::move(composition),
-                                  std::move(completion));
+    player->LoadCompositionAssets(
+        std::move(composition),
+        [completion = std::move(completion)](bool success) {
+          if (success) completion();
+        });
   };
   renderer_actor_->Act(std::move(handle_renderer));
 }
 
 void AnimaXPlayer::LoadCompositionAssets(
     std::shared_ptr<CompositionModel> composition,
-    base::MoveOnlyClosure<void> completion) {
+    base::MoveOnlyClosure<void, bool> completion) {
   if (IsCompositionMode()) return;
   auto handle_asset_loading = [weak_player = weak_from_this(),
                                completion = std::move(completion)](
@@ -597,11 +598,12 @@ void AnimaXPlayer::LoadCompositionAssets(
 
     if (error) {
       ANIMAX_RESOURCE_LOGE("LoadAssetsWithCallback failed, error: " << error);
-      return;
     }
 
-    player->controller_actor_->Act([completion = std::move(completion)](
-                                       auto& controller) { completion(); });
+    player->controller_actor_->Act(
+        [completion = std::move(completion), success = !error](auto&) {
+          completion(success);
+        });
   };
 
   loader_actor_->Act(
@@ -764,6 +766,9 @@ void AnimaXPlayer::SetMaxFrameRate(const double max_frame_rate) {
   controller_actor_->Act([max_frame_rate](auto& controller) {
     controller->SetMaxFrameRate(max_frame_rate);
   });
+  renderer_actor_->Act([max_frame_rate](auto& renderer) {
+    renderer->SetVideoMaxFrameRate(max_frame_rate);
+  });
 }
 
 void AnimaXPlayer::PlaySegment(double start_frame, double end_frame) {
@@ -771,6 +776,47 @@ void AnimaXPlayer::PlaySegment(double start_frame, double end_frame) {
                                    << ", this: " << this);
   controller_actor_->Act([start_frame, end_frame](auto& controller) {
     controller->PlaySegment(start_frame, end_frame);
+  });
+}
+
+void AnimaXPlayer::SetVideoLayerPlayback(std::string asset_id, bool playing,
+                                         std::function<void(bool)> accepted) {
+  // Pin commands to the installed model even if the next binding reuses an id.
+  uint64_t installation_id;
+  {
+    std::lock_guard<std::mutex> lock(binding_state_->mutex);
+    installation_id = binding_state_->installed_id;
+  }
+  renderer_actor_->ActAsync([weak = weak_from_this(),
+                             src_index = source_state_.GetIndex(),
+                             installation_id, asset_id = std::move(asset_id),
+                             playing,
+                             accepted = std::move(accepted)](auto& renderer) {
+    using Request = AnimaXRenderer::VideoRequest;
+    auto player = weak.lock();
+    auto result = Request::kRejected;
+    if (player && player->source_state_.GetIndex() == src_index) {
+      result = renderer->SetVideoLayerPlayback(asset_id, playing, src_index,
+                                               installation_id);
+    }
+    if (result == Request::kLoadAssets) {
+      auto loaded = [weak, src_index](bool success) {
+        auto owner = weak.lock();
+        if (!owner) return;
+        owner->renderer_actor_->Act([weak, src_index, success](auto& target) {
+          auto current = weak.lock();
+          if (current && current->source_state_.GetIndex() == src_index) {
+            target->OnVideoAssetsLoaded(src_index, success);
+          }
+        });
+      };
+      player->LoadCompositionAssets(renderer->GetComposition(),
+                                    std::move(loaded));
+    }
+    if (accepted) {
+      const bool ok = result != Request::kRejected;
+      GetAnimaXMainThread()->PostTask([accepted, ok]() { accepted(ok); });
+    }
   });
 }
 

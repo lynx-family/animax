@@ -6,6 +6,7 @@
 #define ANIMAX_SRC_LAYER_COMPOSITION_LAYER_H_
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "src/layer/base_layer.h"
@@ -16,6 +17,7 @@
 namespace lynx {
 namespace animax {
 
+class AlphaVideoLayer;
 class CompositionModel;
 class LayerModel;
 
@@ -30,6 +32,8 @@ class CompositionLayer : public BaseLayer {
 
   void SetProgress(float progress) override;
   void UpdateAudio() override;
+  void BindIndependentVideos(
+      std::unordered_map<std::string, AlphaVideoLayer*>& videos);
 
   void SetLayerModels(LayerModelList& layers) {
     layer_models_.clear();
@@ -40,6 +44,8 @@ class CompositionLayer : public BaseLayer {
 
   void GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                  bool apply_parent) override;
+  void GetDrawBounds(RectF& out_bounds, Matrix& parent_matrix,
+                     bool apply_parent, float composition_scale) override;
   void GetRenderBounds(RectF& out_bounds, Matrix& parent_matrix,
                        bool apply_parent) override;
 

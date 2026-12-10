@@ -541,6 +541,29 @@ static jdouble GetProgress(JNIEnv* env, jobject jcaller, jlong player) {
   return player_ptr->GetProgress();
 }
 
+static void SetVideoLayerPlayback(JNIEnv* env, jobject jcaller, jlong player,
+                                  jstring asset_id, jboolean playing,
+                                  jobject callback) {
+  std::function<void(bool)> accepted;
+  if (callback) {
+    auto ref =
+        std::make_shared<lynx::base::android::ScopedGlobalJavaRef<jobject>>(
+            env, callback);
+    accepted = [ref](bool ok) {
+      Java_AnimaXPlayer_onVideoPlaybackAccepted(
+          lynx::base::android::AttachCurrentThread(), ref->Get(), ok);
+    };
+  }
+  auto player_ptr = GetAnimaXPlayerSharedPtr(player);
+  if (!player_ptr || !asset_id) {
+    if (accepted) accepted(false);
+    return;
+  }
+  player_ptr->SetVideoLayerPlayback(
+      lynx::base::android::JNIConvertHelper::ConvertToString(env, asset_id),
+      playing, std::move(accepted));
+}
+
 static void PlaySegment(JNIEnv* env, jobject jcaller, jlong player,
                         jint start_frame, jint end_frame) {
   auto player_ptr = GetAnimaXPlayerSharedPtr(player);

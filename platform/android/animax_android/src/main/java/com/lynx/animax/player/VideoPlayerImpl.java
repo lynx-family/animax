@@ -4,11 +4,13 @@
 package com.lynx.animax.player;
 
 import android.graphics.SurfaceTexture;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import com.lynx.animax.util.AnimaXLog;
 import com.lynx.animax.util.UIThreadUtils;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
@@ -28,6 +30,7 @@ public class VideoPlayerImpl extends AbsVideoPlayer
   // A wrapper class of MediaCodec which manages the allocation/initialization/release/decoding
   // operations of a decoder.
   private CodecManager mCodecManager;
+  private long[] mDisplayTimestampsUs;
 
   // Calling thread is the same as GL Thread. A different naming is for better extensibility.
   private Handler mCallingThreadHandler;
@@ -109,6 +112,27 @@ public class VideoPlayerImpl extends AbsVideoPlayer
       }
     });
     return updateTexImageIfNecessary();
+  }
+
+  @Override
+  public boolean updateIndependentSurface(int toFrame) {
+    if (!updateSurface(toFrame)) {
+      return false;
+    }
+    // Before M the codec's default Surface timestamp was unspecified.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return true;
+    }
+    // Codec output is in presentation order. Keep the asset's packet order
+    // intact for decoding and sort only the independent player's copy.
+    if (mDisplayTimestampsUs == null) {
+      mDisplayTimestampsUs = mAsset.getFrameTimestamps();
+      Arrays.sort(mDisplayTimestampsUs);
+    }
+    // A late onFrameAvailable from a timed-out request can wake this one.
+    return toFrame >= 0 && toFrame < mDisplayTimestampsUs.length
+        && mSurfaceTexture.getTimestamp()
+        == TimeUnit.MICROSECONDS.toNanos(mDisplayTimestampsUs[toFrame]);
   }
 
   @Override
