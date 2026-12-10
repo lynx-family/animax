@@ -33,6 +33,11 @@ struct VideoAssetModel {
   std::string id{};         // id
   std::string dir_name{};   // u
   std::string file_name{};  // p
+
+  // Opt in to an independent playhead shared by layers with this asset id.
+  bool independent_playback = false;
+  bool composition_space_blur = false;  // Apply blur after layer projection.
+  std::string poster_id{};  // Optional image shown before the first frame.
 };
 
 }  // namespace animax

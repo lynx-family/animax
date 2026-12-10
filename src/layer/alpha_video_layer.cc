@@ -4,6 +4,7 @@
 
 #include "src/layer/alpha_video_layer.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "src/base/thread/thread_assert.h"
@@ -27,6 +28,13 @@ AlphaVideoLayer::AlphaVideoLayer(LayerModel& layer_model,
   std::shared_ptr<VideoAsset> video = composition.GetVideos()[id];
   if (video) {
     video_asset_ = video;
+    if (IsIndependentVideo()) {
+      auto& images = composition.GetImages();
+      auto poster = images.find(video_asset_->Model().poster_id);
+      if (poster != images.end()) {
+        poster_ = poster->second;
+      }
+    }
   } else {
     ANIMAX_LOGE("video " << id << " is null");
   }
@@ -34,7 +42,44 @@ AlphaVideoLayer::AlphaVideoLayer(LayerModel& layer_model,
 
 void AlphaVideoLayer::Init() {
   BaseLayer::Init();
-  AttachAssetOnce();
+  if (!IsIndependentVideo()) {
+    AttachAssetOnce();
+  } else if (GetBlurEffect()) {
+    blur_ = std::make_unique<BlurElement>(*this);
+    blur_->Init();
+    if (video_asset_->Model().composition_space_blur) {
+      projection_paint_ = std::make_unique<Paint>();
+    }
+  }
+}
+
+bool AlphaVideoLayer::IsIndependentVideo() const {
+  return video_asset_ && video_asset_->Model().independent_playback;
+}
+
+int32_t AlphaVideoLayer::GetVideoFrameCount() const {
+  return video_asset_ && video_asset_->IsValid() ? video_asset_->GetFrameCount()
+                                                 : 0;
+}
+
+float AlphaVideoLayer::GetVideoFrameRate() const {
+  return video_asset_ && video_asset_->IsValid() ? video_asset_->GetFrameRate()
+                                                 : 0;
+}
+
+void AlphaVideoLayer::SetIndependentVideoFrame(int32_t frame) {
+  const int32_t count = GetVideoFrameCount();
+  if (count > 0) {
+    requested_frame_ = std::clamp(frame, 0, count - 1);
+  }
+}
+
+void AlphaVideoLayer::PauseIndependentVideo() {
+  requested_frame_ = -1;
+  // The RGBA output belongs to the shader, not the platform decoder. It can
+  // keep drawing at any orbit position while another asset takes the decoder.
+  video_player_.reset();
+  has_attach_ = false;
 }
 
 void AlphaVideoLayer::AttachAssetOnce() {
@@ -59,9 +104,36 @@ void AlphaVideoLayer::AttachAssetOnce() {
   if (!provider) {
     return;
   }
-  video_shader_ = provider->CreateVideoShader(ability);
+  const bool is_downsample_size_valid =
+      enable_downsample_ && downsample_width_ > 0 && downsample_height_ > 0;
+  if (!video_shader_ || shader_provider_ != provider) {
+    auto shader = provider->CreateVideoShader(ability);
+    if (!shader) {
+      return;
+    }
+    // A paused layer can reuse its output only with the same provider.
+    image_.reset();
+    presented_frame_ = -1;
+    video_shader_ = std::move(shader);
+    shader_provider_ = provider;
+    InitVideoShader(is_downsample_size_valid);
+  }
 
-  DCHECK(video_shader_);
+  video_player_ = provider->CreateVideoPlayer(std::move(ability));
+  if (!video_player_) {
+    return;
+  }
+  video_player_->SetListener(weak_listener_);
+  video_player_->AttachAsset(video_asset_);
+
+  if (is_downsample_size_valid) {
+    video_player_->UpdateOutputFrameSize(downsample_width_, downsample_height_);
+  }
+
+  has_attach_ = true;
+}
+
+void AlphaVideoLayer::InitVideoShader(bool is_downsample_size_valid) {
   int32_t video_width = video_asset_->GetVideoWidth();
   int32_t video_height = video_asset_->GetVideoHeight();
   EventWarningChecker::CheckIllegalAlphaVideoSize(
@@ -85,8 +157,6 @@ void AlphaVideoLayer::AttachAssetOnce() {
   int32_t composite_texture_width = video_asset_->GetRgbWidth();
   int32_t composite_texture_height = video_asset_->GetRgbHeight();
 
-  bool is_downsample_size_valid =
-      enable_downsample_ && downsample_width_ > 0 && downsample_height_ > 0;
   if (is_downsample_size_valid) {
     composite_texture_width = downsample_width_;
     composite_texture_height = downsample_height_;
@@ -110,17 +180,6 @@ void AlphaVideoLayer::AttachAssetOnce() {
     }
   }
 #endif
-
-  video_player_ = provider->CreateVideoPlayer(std::move(ability));
-  DCHECK(video_player_);
-  video_player_->SetListener(weak_listener_);
-  video_player_->AttachAsset(video_asset_);
-
-  if (is_downsample_size_valid) {
-    video_player_->UpdateOutputFrameSize(downsample_width_, downsample_height_);
-  }
-
-  has_attach_ = true;
 }
 
 void AlphaVideoLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
@@ -164,19 +223,33 @@ void AlphaVideoLayer::UpdateDownsampleSize(int32_t canvas_width,
 
 void AlphaVideoLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
                                 int32_t parent_alpha) {
-  auto image = UpdateCompositeImage(canvas, canvas.GetRealContext());
+  const bool independent = IsIndependentVideo();
+  auto* real_context = canvas.GetRealContext();
+  auto* image = independent
+                    ? playback_source_->IndependentImage(canvas, real_context)
+                    : UpdateCompositeImage(canvas, real_context);
+  std::shared_ptr<Image> poster;
+  if (!image && independent && poster_) {
+    auto* uploads = canvas.GetUploadedImages();
+    poster = uploads ? uploads->GetImage(poster_, real_context)
+                     : poster_->GetImage(real_context);
+    image = poster.get();
+  }
   if (image == nullptr) {
     return;
   }
 
   paint_->SetAlpha(parent_alpha);
+  if (blur_ && !projection_paint_) {
+    blur_->Draw(*paint_, *this, false);
+  }
 
   canvas.Save();
   canvas.Concat(parent_matrix);
 
   auto dst_width = static_cast<int>(video_asset_->GetRgbWidth() * scale_);
   auto dst_height = static_cast<int>(video_asset_->GetRgbHeight() * scale_);
-  if (enable_downsample_) {
+  if (enable_downsample_ && !independent) {
     if (canvas_width_ != canvas.GetWidth() ||
         canvas_height_ != canvas.GetHeight()) {
       canvas_width_ = canvas.GetWidth();
@@ -190,6 +263,7 @@ void AlphaVideoLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
                            video_canvas_rect.GetHeight());
       image = UpdateCompositeImage(canvas, canvas.GetRealContext());
       if (image == nullptr) {
+        canvas.Restore();
         return;
       }
     }
@@ -199,8 +273,47 @@ void AlphaVideoLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
            static_cast<int>(image->GetHeight()));
   dst_.Set(0, 0, dst_width, dst_height);
 
-  canvas.DrawImageRect(*image, src_, dst_, *paint_);
+  if (projection_paint_ && blur_->GetBlurRadius() > 0.f) {
+    DrawProjectedBlur(canvas, *image, blur_->GetBlurRadius());
+  } else {
+    canvas.DrawImageRect(*image, src_, dst_, *paint_);
+  }
   canvas.Restore();
+}
+
+void AlphaVideoLayer::DrawProjectedBlur(Canvas& canvas, Image& image,
+                                        float blurriness) {
+  auto transform = canvas.GetMatrix();
+  RectF bounds = dst_;
+  transform->MapRect(bounds);
+  // Capture the projected card in surface pixels. Keep a halo outside the
+  // viewport so offscreen source pixels can contribute to the visible blur.
+  const float strength = blurriness * canvas.GetCompositionScale();
+  const float halo = std::ceil(strength * .5f) + 1.f;
+  bounds.Set(bounds.GetLeft() - halo, bounds.GetTop() - halo,
+             bounds.GetRight() + halo, bounds.GetBottom() + halo);
+  if (!bounds.Intersect(-halo, -halo, canvas.GetWidth() + halo,
+                        canvas.GetHeight() + halo)) {
+    return;
+  }
+
+  canvas.ResetMatrix();
+  projection_paint_->SetMaskFilter(GetBlurMaskFilter(strength));
+  canvas.SaveLayer(bounds, *projection_paint_);
+  canvas.Concat(*transform);
+  canvas.DrawImageRect(image, src_, dst_, *paint_);
+  canvas.Restore();
+}
+
+Image* AlphaVideoLayer::IndependentImage(Canvas& canvas,
+                                         RealContext* real_context) {
+  if (requested_frame_ >= 0 && requested_frame_ != presented_frame_) {
+    UpdateCompositeImage(canvas, real_context);
+  }
+  if (presented_frame_ >= 0 && image_) {
+    return image_.get();
+  }
+  return nullptr;
 }
 
 Image* AlphaVideoLayer::UpdateCompositeImage(Canvas& canvas,
@@ -211,7 +324,8 @@ Image* AlphaVideoLayer::UpdateCompositeImage(Canvas& canvas,
     return nullptr;
   }
 
-  const int32_t frame = GetCurrentFrame();
+  const int32_t frame =
+      IsIndependentVideo() ? requested_frame_ : GetCurrentFrame();
   // BeginFrame returns a scope that holds any backend rendering context current
   // for the GL work below and commits the frame on destruction. The scope is
   // destroyed as this function returns, after the texture has been composed, so
@@ -225,6 +339,9 @@ Image* AlphaVideoLayer::UpdateCompositeImage(Canvas& canvas,
     if (video_texture) {
       video_shader_->Draw(std::move(video_texture),
                           video_player_->GetTransform());
+      if (IsIndependentVideo()) {
+        presented_frame_ = frame;
+      }
     }
   }
 

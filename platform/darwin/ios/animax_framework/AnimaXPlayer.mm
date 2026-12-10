@@ -334,6 +334,13 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
   _player->Pause();
 }
 
+- (void)setVideoLayerPlayback:(NSString *)assetId playing:(BOOL)playing {
+  const char *identifier = assetId.UTF8String;
+  if (identifier && identifier[0]) {
+    _player->SetVideoLayerPlayback(identifier, playing);
+  }
+}
+
 - (void)seekTo:(double)frame {
   _player->Seek(frame);
 }

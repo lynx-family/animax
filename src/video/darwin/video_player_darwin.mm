@@ -169,15 +169,8 @@ std::unique_ptr<TextureInfo> VideoPlayerDarwin::UpdateTexture(const int32_t fram
     // error occurs
     return nullptr;
   }
-  // check whether cache hit
-  if (GetFrameCache()->Contains(presentation_frame)) {
-    MoveFrameFromCache(presentation_frame);
-    error_reporter_->HasDrewOnce();
-    PrepareNextFrame(presentation_frame);
-    return std::make_unique<TextureInfoMTL>(current_frame_->GetMTLTexture(), output_width_,
-                                            output_height_);
-  }
-  if (!flush_result.required_frame_pending) {
+  auto *cached_frame = GetFrameCache()->Find(presentation_frame);
+  if (!cached_frame && !flush_result.required_frame_pending) {
     int32_t frame_to_decode = GetNextFrameToDecode(presentation_frame);
     int32_t presentation_index_decoded = -1;
     do {
@@ -189,22 +182,26 @@ std::unique_ptr<TextureInfo> VideoPlayerDarwin::UpdateTexture(const int32_t fram
       ++frame_to_decode;
     } while (presentation_index_decoded != presentation_frame);
   }
-  flush_result = FlushPendingFrameSet(presentation_frame, true);
-  if (!session_valid_) {
-    // error occurs
-    return nullptr;
+  if (!cached_frame) {
+    flush_result = FlushPendingFrameSet(presentation_frame, true);
+    if (!session_valid_) {
+      return nullptr;
+    }
+    cached_frame = GetFrameCache()->Find(presentation_frame);
+    if (!cached_frame) {
+      DCHECK(flush_result.required_frame_pending);
+      return nullptr;
+    }
   }
 
-  id<MTLTexture> texture = nil;
-  if (GetFrameCache()->Contains(presentation_frame)) {
-    MoveFrameFromCache(presentation_frame);
-    texture = current_frame_->GetMTLTexture();
-    error_reporter_->HasDrewOnce();
-    PrepareNextFrame(presentation_frame);
-  } else {
-    // time out
-    DCHECK(flush_result.required_frame_pending);
+  // Keep the decoded frame cached until Metal succeeds so a retry needs no new decode.
+  id<MTLTexture> texture = cached_frame->GetMTLTexture();
+  if (!texture) {
+    return nullptr;
   }
+  MoveFrameFromCache(presentation_frame);
+  error_reporter_->HasDrewOnce();
+  PrepareNextFrame(presentation_frame);
   return std::make_unique<TextureInfoMTL>(texture, output_width_, output_height_);
 }
 

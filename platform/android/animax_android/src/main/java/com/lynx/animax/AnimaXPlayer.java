@@ -526,6 +526,13 @@ public class AnimaXPlayer implements IAnimaXPlayer {
     nativePlaySegment(mPtr, startFrame, endFrame);
   }
 
+  /** Select and restart an independently clocked video, or hold its last frame. */
+  public void setVideoLayerPlayback(String assetId, boolean playing) {
+    if (checkNativeReady()) {
+      nativeSetVideoLayerPlayback(mPtr, assetId, playing);
+    }
+  }
+
   private boolean checkNativeReady() {
     if (mHasDestroyed) {
       return false;
@@ -893,6 +900,8 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   private native double nativeGetCurrentFrame(long player);
 
   private native void nativePlaySegment(long player, int startFrame, int endFrame);
+
+  private native void nativeSetVideoLayerPlayback(long player, String assetId, boolean playing);
 
   private static native void nativeDestroy(long player);
 

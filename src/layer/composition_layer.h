@@ -16,6 +16,7 @@
 namespace lynx {
 namespace animax {
 
+class AlphaVideoLayer;
 class CompositionModel;
 class LayerModel;
 
@@ -30,6 +31,7 @@ class CompositionLayer : public BaseLayer {
 
   void SetProgress(float progress) override;
   void UpdateAudio() override;
+  void CollectIndependentVideoLayers(std::vector<AlphaVideoLayer*>& videos);
 
   void SetLayerModels(LayerModelList& layers) {
     layer_models_.clear();
