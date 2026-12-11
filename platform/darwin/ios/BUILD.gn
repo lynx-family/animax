@@ -23,8 +23,12 @@ animax_base_xcconfig = {
     "OS_IOS=1",
     "ENABLE_TRACE_PERFETTO=#{\$enable_trace}",
   ]
+
+  # The generated podspec sorts header search paths. Resolve quoted AnimaX
+  # includes from the selected backend before the source root.
   OTHER_CPLUSPLUSFLAGS =
-      "-fno-aligned-allocation -fno-c++-static-destructors -std=gnu++17"
+      "-fno-aligned-allocation -fno-c++-static-destructors -std=gnu++17 " +
+      "-iquote \\\"\${PODS_TARGET_SRCROOT}/src/textra_capi\\\""
 }
 if (!is_debug) {
   animax_base_xcconfig.GCC_PREPROCESSOR_DEFINITIONS += [ "NDEBUG=1" ]
@@ -72,9 +76,29 @@ podspec_target("animax_podspec") {
     ":Framework",
     ":RenderBackend",
     ":Textra",
+    ":TextraCapiTests",
     ":ThirdParty",
     ":Trace",
   ]
+}
+
+subspec_target("TextraCapiTests") {
+  test_subspec = true
+  _googletest = "$textra_search_path/third_party/googletest/googletest"
+  sources = [
+    "$_googletest/src/gtest-all.cc",
+    "$animax_textra_capi_root/src/layer/textra/font_asset_manager_textra_unittest.cc",
+    "$animax_textra_capi_root/src/layer/textra/text_content_layout_context_unittest.cc",
+    "$animax_textra_capi_root/src/layer/textra/text_gradient_skity_canvas_helper_unittest.cc",
+    "$animax_textra_capi_root/src/player/animax_dynamic_font_unittest.cc",
+    "textra_capi_unittest.mm",
+  ]
+  pod_target_xcconfig = {
+    HEADER_SEARCH_PATHS = [
+      _googletest,
+      "$_googletest/include",
+    ]
+  }
 }
 
 subspec_target("Framework") {

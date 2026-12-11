@@ -101,6 +101,15 @@ skity::FontStyle ParseFontStyle(const std::string& style) {
 
   return skity::FontStyle(weight, width, slant);
 }
+
+std::shared_ptr<skity::Typeface> MatchNamedTypeface(
+    const std::string& family_name, const skity::FontStyle& style) {
+  auto typeface =
+      FontTypefaceProvider::MatchFamilyStyle(family_name.c_str(), style);
+  if (typeface) return typeface;
+  return skity::FontManager::RefDefault()->MatchFamilyStyle(family_name.c_str(),
+                                                            style);
+}
 }  // namespace
 
 class FallbackTypefaceDelegate : public skity::TypefaceDelegate {
@@ -136,12 +145,7 @@ std::shared_ptr<Font> Font::MakeFont(const void* bytes, size_t len,
 std::shared_ptr<Font> Font::MakeFromName(const std::string& family_name,
                                          const std::string& style) {
   skity::FontStyle font_style = ParseFontStyle(style);
-  auto typeface =
-      FontTypefaceProvider::MatchFamilyStyle(family_name.c_str(), font_style);
-  if (!typeface) {
-    typeface = skity::FontManager::RefDefault()->MatchFamilyStyle(
-        family_name.c_str(), font_style);
-  }
+  auto typeface = MatchNamedTypeface(family_name, font_style);
   if (!typeface) {
     typeface = FontTypefaceProvider::GetDefaultTypeface(font_style);
   }
@@ -152,6 +156,16 @@ std::shared_ptr<Font> Font::MakeFromName(const std::string& family_name,
                   << family_name.c_str() << " get default font null");
     }
   }
+  return std::make_shared<Font>(std::make_unique<skity::Font>(typeface),
+                                std::make_unique<skity::FontStyle>(font_style));
+}
+
+std::shared_ptr<Font> Font::MatchFromName(const std::string& family_name,
+                                          const std::string& style) {
+  if (family_name.empty()) return nullptr;
+  auto font_style = ParseFontStyle(style);
+  auto typeface = MatchNamedTypeface(family_name, font_style);
+  if (!typeface) return nullptr;
   return std::make_shared<Font>(std::make_unique<skity::Font>(typeface),
                                 std::make_unique<skity::FontStyle>(font_style));
 }

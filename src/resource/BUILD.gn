@@ -8,8 +8,6 @@ resource_shared_sources = [
   "asset/audio_asset.cc",
   "asset/audio_asset.h",
   "asset/audio_asset_model.h",
-  "asset/font_asset.cc",
-  "asset/font_asset.h",
   "asset/font_asset_model.h",
   "asset/image_asset.cc",
   "asset/image_asset.h",
@@ -59,6 +57,14 @@ resource_shared_sources = [
 
 animax_source_set("resource") {
   sources = resource_shared_sources
+  _font_asset_root = "asset"
+  if (defined(animax_textra_capi_root)) {
+    _font_asset_root = "$animax_textra_capi_root/src/resource/asset"
+  }
+  sources += [
+    "$_font_asset_root/font_asset.cc",
+    "$_font_asset_root/font_asset.h",
+  ]
   deps = []
 
   if (is_ios) {
