@@ -19,7 +19,11 @@ animax_video_wasm_path =
 # third party deps
 # textra
 textra_search_path = rebase_path("../third_party/lynx-textra")
+textra_wasm_dep = "$textra_search_path/src:capi"
 textra_target_name = "lynxtextra"
+
+# Standalone SDKs use the C API while the host rolls its shared TTText dependency.
+animax_textra_capi_root = rebase_path("../src/textra_capi")
 
 # skity
 skity_search_path = rebase_path("../third_party/skity")
