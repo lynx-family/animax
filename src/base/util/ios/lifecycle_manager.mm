@@ -7,6 +7,15 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include "base/include/no_destructor.h"
+#include "src/base/util/expired_cache.h"
+#include "src/base/util/ios/cache_package_guard.h"
+
+// Standalone AnimaX does not link LynxServiceAPI. Use the same optional
+// Trail service as LynxEnv when the host provides it.
+@protocol AnimaXCacheTrail <NSObject>
++ (id<AnimaXCacheTrail>)getInstanceWithProtocol:(Protocol *)protocol;
+- (NSString *)stringValueForTrailKey:(NSString *)key;
+@end
 
 @interface AnimaXPlayer (LifecycleManager)
 - (void)onAppEnterForeground;
@@ -47,7 +56,44 @@ bool ShouldNotifyPlayer(::AnimaXPlayer *player, UIScene *scene) {
   }
 }
 
+expired_cache::Request IOSCacheRequest() {
+  return {[]() -> std::string {
+            @autoreleasepool {
+              NSString *cache =
+                  NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
+                      .firstObject;
+              const char *path = cache.fileSystemRepresentation;
+              return path ? path : "";
+            }
+          },
+          [](const std::function<void()> &detach, bool) {
+            std::unique_lock<std::shared_timed_mutex> guard(IOSPackageMutex(), std::try_to_lock);
+            if (guard.owns_lock()) detach();
+          },
+          expired_cache::Layout::kIOS};
+}
+
 }  // namespace
+
+bool IOSCacheCleanupEnabled() {
+  // A writer and a sweep must agree on the setting for the process lifetime.
+  static const bool enabled = []() -> bool {
+    NSString *key = @"ANIMAX_ENABLE_CACHE_CLEANUP";
+    Class services = NSClassFromString(@"LynxServices");
+    Protocol *protocol = NSProtocolFromString(@"LynxServiceTrailProtocol");
+    if (protocol && [services respondsToSelector:@selector(getInstanceWithProtocol:)]) {
+      id<AnimaXCacheTrail> trail =
+          [(Class<AnimaXCacheTrail>)services getInstanceWithProtocol:protocol];
+      if ([trail respondsToSelector:@selector(stringValueForTrailKey:)]) {
+        NSString *value = [trail stringValueForTrailKey:key];
+        return [value isKindOfClass:NSString.class] &&
+               ([value isEqualToString:@"1"] || [value.lowercaseString isEqualToString:@"true"]);
+      }
+    }
+    return [[NSUserDefaults standardUserDefaults] boolForKey:key];
+  }();
+  return enabled;
+}
 
 LifecycleManager &LifecycleManager::Instance() {
   static base::NoDestructor<LifecycleManager> instance;
@@ -55,6 +101,8 @@ LifecycleManager &LifecycleManager::Instance() {
 }
 
 LifecycleManager::LifecycleManager() {
+  // EnsureCacheDirectory also initializes this manager for preload-only use.
+  expired_cache::CacheStartMillis();
   application_lifecycle_listeners_ = [NSHashTable weakObjectsHashTable];
   // Ensure the callback runs on main thread to avoid threading issues.
   listeners_ = [NSHashTable weakObjectsHashTable];
@@ -87,6 +135,7 @@ LifecycleManager::LifecycleManager() {
                   object:nil
                    queue:[NSOperationQueue mainQueue]
               usingBlock:^(NSNotification *_Nonnull note) {
+                expired_cache::OnAppForeground();
                 this->NotifyAppEnterForeground(nil);
               }];
   app_background_observer_ = [[NSNotificationCenter defaultCenter]
@@ -94,6 +143,7 @@ LifecycleManager::LifecycleManager() {
                   object:nil
                    queue:[NSOperationQueue mainQueue]
               usingBlock:^(NSNotification *_Nonnull note) {
+                expired_cache::OnAppBackground(IOSCacheCleanupEnabled(), IOSCacheRequest());
                 this->NotifyAppEnterBackground(nil);
               }];
   application_active_observer_ = [[NSNotificationCenter defaultCenter]
