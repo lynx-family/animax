@@ -35,9 +35,12 @@ float TextContentTextra::GetBoxBaselineOffset() const {
   }
 
   auto* layout_region = layout_context_->GetLayoutRegion();
-  auto* first_line = layout_region ? layout_region->GetLine(0) : nullptr;
+  lynx::animax::textra_capi::LineMetrics first_line{};
+
   auto* font_asset = data_source_.GetFontAsset();
-  if (!first_line || !font_asset) {
+  if (!layout_region || !font_asset ||
+      lynx::animax::textra_capi::ReadLineMetrics(
+          layout_region, 0, &first_line) != TEXTRA_STATUS_OK) {
     return 0.f;
   }
 
@@ -48,22 +51,21 @@ float TextContentTextra::GetBoxBaselineOffset() const {
     return 0.f;
   }
 
-  return lottie_ascent - first_line->GetMaxAscent();
+  return lottie_ascent - first_line.ascent;
 }
 
 void TextContentTextra::UpdateLayoutIfNeeded(int32_t alpha) {
   auto font_name = data_source_.GetFontName();
   // Static text can already have a layout made with a fallback font. Its
   // revision-bearing font name changes when the requested data arrives.
-  if (!data_source_.GetLayoutOnlyOnce() || font_name != layout_font_name_) {
-    layout_context_.reset();
+  if (!layout_context_ || !data_source_.GetLayoutOnlyOnce() ||
+      font_name != layout_font_name_) {
+    if (!layout_context_) {
+      layout_context_ = std::make_unique<TextContentLayoutContext>();
+    }
     gradient_shaders_.clear();
     gradient_shaders_initialized_ = false;
-  }
-
-  if (!layout_context_) {
     ConfigurePlatformPainter(data_source_, alpha);
-    layout_context_ = std::make_unique<TextContentLayoutContext>();
     layout_context_->Layout(data_source_, paint_->GetPaint(), alpha);
     layout_font_name_ = std::move(font_name);
     layout_alpha_ = alpha;
@@ -88,11 +90,15 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
   }
 
   auto* layout_region = layout_context_->GetLayoutRegion();
-  DCHECK(layout_region);
-
+  if (!layout_region) return;
+  textra_layout_region_metrics_t metrics{};
+  metrics.struct_size = sizeof(metrics);
+  if (!CheckTextra(textra_layout_region_get_metrics(layout_region, &metrics))) {
+    return;
+  }
   float origin_left = 0.f;
-  float origin_width = layout_region->GetLayoutedWidth();
-  float origin_height = layout_region->GetLayoutedHeight();
+  float origin_width = metrics.width;
+  float origin_height = metrics.height;
   if (layout_context_->IsBoxMode()) {
     canvas.Translate(0, GetBoxBaselineOffset());
 
@@ -102,7 +108,7 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
       origin_height = box_size->GetY();
     }
   } else {
-    const auto width = tttext::LAYOUT_MAX_UNITS;
+    constexpr float width = TEXTRA_LAYOUT_MAX_EXTENT;
     switch (document_data.GetJustification()) {
       case DocumentJustification::kRightAlign:
         canvas.Translate(-width, 0);
@@ -115,9 +121,11 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
       default:
         break;
     }
-    auto* first_line = layout_region->GetLine(0);
-    if (first_line) {
-      canvas.Translate(0, -first_line->GetMaxAscent());
+    lynx::animax::textra_capi::LineMetrics first_line{};
+
+    if (lynx::animax::textra_capi::ReadLineMetrics(
+            layout_region, 0, &first_line) == TEXTRA_STATUS_OK) {
+      canvas.Translate(0, -first_line.ascent);
     }
   }
 
@@ -130,7 +138,6 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
   // across multiple translucent gradient passes. Avoid it here because Textra
   // bounds can be inaccurate for some exported fonts and synthetic italic or
   // bold styles, and an offscreen layer adds memory and compositing overhead.
-  std::unique_ptr<ttoffice::tttext::SkityCanvasHelper> canvas_helper;
   if (has_gradient) {
     if (!gradient_shaders_initialized_) {
       gradient_shaders_.clear();
@@ -143,17 +150,21 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
       }
       gradient_shaders_initialized_ = true;
     }
-
-    canvas_helper = std::make_unique<TextGradientSkityCanvasHelper>(
-        canvas.GetSkityCanvas(), gradient_shaders_,
-        static_cast<uint8_t>(std::clamp(alpha, 0, 255)));
-  } else {
-    canvas_helper = std::make_unique<ttoffice::tttext::SkityCanvasHelper>(
-        canvas.GetSkityCanvas());
   }
 
-  ttoffice::tttext::LayoutDrawer drawer(canvas_helper.get());
-  drawer.DrawLayoutPage(layout_region);
+  // An empty shader list follows the ordinary single-pass callback path.
+  TextGradientSkityCanvasHelper helper(
+      canvas.GetSkityCanvas(), gradient_shaders_,
+      static_cast<uint8_t>(std::clamp(alpha, 0, 255)));
+  auto canvas_options = helper.GetCanvasOptions();
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = &canvas_options;
+  lynx::animax::textra_capi::Drawer drawer;
+  if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          drawer, textra_layout_drawer_create, &options)))
+    return;
+  CheckTextra(textra_layout_drawer_draw_region(drawer.get(), layout_region));
 }
 
 bool TextContentTextra::GetRect(RectF& out_rect) {
@@ -181,9 +192,15 @@ bool TextContentTextra::GetRect(RectF& out_rect) {
     }
   } else {
     auto* layout_region = layout_context_->GetLayoutRegion();
-    DCHECK(layout_region);
-    w = layout_region->GetLayoutedWidth();
-    h = layout_region->GetLayoutedHeight();
+    if (!layout_region) return false;
+    textra_layout_region_metrics_t metrics{};
+    metrics.struct_size = sizeof(metrics);
+    if (!CheckTextra(
+            textra_layout_region_get_metrics(layout_region, &metrics))) {
+      return false;
+    }
+    w = metrics.width;
+    h = metrics.height;
     switch (document_data.GetJustification()) {
       case DocumentJustification::kRightAlign:
         x = -w;
@@ -194,9 +211,11 @@ bool TextContentTextra::GetRect(RectF& out_rect) {
       default:
         break;
     }
-    auto* first_line = layout_region->GetLine(0);
-    if (first_line) {
-      y = -first_line->GetMaxAscent();
+    lynx::animax::textra_capi::LineMetrics first_line{};
+
+    if (lynx::animax::textra_capi::ReadLineMetrics(
+            layout_region, 0, &first_line) == TEXTRA_STATUS_OK) {
+      y = -first_line.ascent;
     }
   }
   y -= document_data.GetBaselineShift();
