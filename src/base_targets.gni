@@ -2,6 +2,7 @@
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
+import("//build_overrides/animax.gni")
 import("//build_overrides/darwin.gni")
 
 animax_private_config = rebase_path(":animax_private_config")
@@ -13,8 +14,17 @@ template("animax_source_set") {
                            "*",
                            [
                              "configs",
+                             "include_dirs",
                              "public_configs",
                            ])
+
+    include_dirs = []
+    if (defined(animax_textra_capi_root)) {
+      include_dirs += [ animax_textra_capi_root ]
+    }
+    if (defined(invoker.include_dirs)) {
+      include_dirs += invoker.include_dirs
+    }
 
     if (!defined(deps)) {
       deps = []

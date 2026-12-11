@@ -311,7 +311,11 @@ config("animax_private_config") {
 
 config("animax_public_config") {
   defines = []
-  include_dirs = [ ".." ]
+  include_dirs = []
+  if (defined(animax_textra_capi_root)) {
+    include_dirs += [ animax_textra_capi_root ]
+  }
+  include_dirs += [ ".." ]
   if (!is_debug) {
     defines += [ "ANIMAX_MIN_LOG_LEVEL=2" ]
   }
