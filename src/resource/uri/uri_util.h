@@ -35,6 +35,10 @@ std::string ParseUriMainResourceBaseUri(const std::string& uri);
 std::string ConcatFilePaths(const std::string& base_path,
                             const std::string& relative_path);
 
+std::string ResolveZipAssetPath(const std::string& base,
+                                const std::string& relative,
+                                const std::string& zip_parent);
+
 ANIMAX_EXPORT UriInfo UriInfoFromFontAsset(
     const MainResourceUriInfo& main_uri_info, const FontAsset& font_asset);
 ANIMAX_EXPORT UriInfo UriInfoFromImageAsset(

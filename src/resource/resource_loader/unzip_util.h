@@ -17,6 +17,8 @@ enum class UnzipResult {
   // found. Some archives end this way although their files are complete.
   kUnknownRecord,
   kFailed,
+  // A caller migrating the package can retry with a shorter destination.
+  kOutputPathTooLong,
 };
 
 class UnzipUtil {
@@ -32,9 +34,12 @@ class UnzipUtil {
                           const std::string& target_path);
 
   // Like UnzipToPath, but tells a failure apart from an extraction that
-  // stopped at a record the parser does not recognize.
+  // stopped at a record the parser does not recognize. The optional output
+  // limit includes the terminating NUL.
   static UnzipResult Unzip(const std::string& src_path,
-                           const std::string& target_path);
+                           const std::string& target_path,
+                           bool (*check_entry)(std::string&) = nullptr,
+                           size_t output_limit = std::string::npos);
 
  private:
   // Recursively create directories

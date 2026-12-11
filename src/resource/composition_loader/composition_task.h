@@ -70,6 +70,7 @@ struct CompositionModelResponse {
   // For model_only requests, exactly one of model and alpha_player_config is
   // present on success. Legacy requests always return a completed model.
   std::shared_ptr<const AlphaPlayerConfig> alpha_player_config{};
+  std::string zip_parent{};
 };
 
 }  // namespace animax
