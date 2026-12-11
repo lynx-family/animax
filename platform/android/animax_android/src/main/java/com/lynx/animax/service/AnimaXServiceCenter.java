@@ -6,6 +6,7 @@ package com.lynx.animax.service;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.lynx.animax.setting.common.AnimaXCommonSettingService;
 import com.lynx.animax.util.AnimaXLog;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,6 +44,8 @@ public class AnimaXServiceCenter {
 
   private AnimaXServiceCenter() {
     createScope(ServiceScope.DEFAULT);
+    registerServiceInner(
+        ServiceScope.DEFAULT, IAnimaXSettingService.class, new AnimaXCommonSettingService());
   }
 
   /**

@@ -385,6 +385,8 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
   using lynx::animax::Event;
   using lynx::animax::EventParamMap;
 
+  [_context applyPlaybackSettingsDefaults];
+
   lynx::animax::AnimaXPlayerBuilder builder;
   builder.SetScale(static_cast<float>(scale))
       .EnableMultiThreadAccelerate(_context.enableMultiThreadAccelerate)
