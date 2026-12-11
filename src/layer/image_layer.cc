@@ -41,15 +41,15 @@ void ImageLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                            bool apply_parent) {
   BaseLayer::GetBounds(out_bounds, parent_matrix, apply_parent);
   if (image_asset_) {
-    out_bounds.Set(0, 0, image_asset_->Model().width * scale_,
-                   image_asset_->Model().height * scale_);
+    const auto [width, height] = image_asset_->Dimensions();
+    out_bounds.Set(0, 0, width * scale_, height * scale_);
     bounds_matrix_->MapRect(out_bounds);
   }
 }
 
 void ImageLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
                            int32_t parent_alpha) {
-  auto image = GetImage(canvas.GetRealContext());
+  auto image = GetImage(canvas.GetRealContext(), canvas.GetUploadedImages());
   if (image == nullptr) {
     return;
   }
@@ -68,16 +68,19 @@ void ImageLayer::DrawLayer(Canvas& canvas, Matrix& parent_matrix,
   canvas.Concat(parent_matrix);
   src_.Set(0, 0, static_cast<int>(image->GetWidth()),
            static_cast<int>(image->GetHeight()));
-  dst_.Set(0, 0, static_cast<int>(image_asset_->Model().width * scale_),
-           static_cast<int>(image_asset_->Model().height * scale_));
+  const auto [width, height] = image_asset_->Dimensions();
+  dst_.Set(0, 0, static_cast<int>(width * scale_),
+           static_cast<int>(height * scale_));
 
   canvas.DrawImageRect(*image, src_, dst_, *paint_);
   canvas.Restore();
 }
 
-Image* ImageLayer::GetImage(RealContext* real_context) {
+std::shared_ptr<Image> ImageLayer::GetImage(RealContext* real_context,
+                                            UploadedImages* uploads) {
   if (image_asset_) {
-    return image_asset_->GetImage(real_context);
+    return uploads ? uploads->GetImage(image_asset_, real_context)
+                   : image_asset_->GetImage(real_context);
   }
 
   return nullptr;
