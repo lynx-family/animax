@@ -246,7 +246,7 @@ public class DeviceUtil {
     }
   }
 
-  private static boolean is32BitApp() {
+  public static boolean is32BitApp() {
     if (!sHasInitAppBit) {
       sIs32BitApp = !is64BitProcess();
       sHasInitAppBit = true;

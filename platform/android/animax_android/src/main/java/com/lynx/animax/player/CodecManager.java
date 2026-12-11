@@ -11,6 +11,7 @@ import android.media.MediaFormat;
 import android.view.Surface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import com.lynx.animax.base.Status;
 import com.lynx.animax.util.AnimaXLog;
 import java.io.IOException;
@@ -54,6 +55,11 @@ public class CodecManager {
 
   private CodecErrorReporter mReporter;
 
+  private final VideoAddressSpaceProbe mAddressSpaceProbe;
+  @Nullable private final AddressSpaceProbeListener mProbeListener;
+  // Whether the address space probe stopped the last initialization.
+  private boolean mBlockedByProbe = false;
+
   // shared with VideoPlayerImpl
   private VideoAsset mAsset;
   private Surface mSurface;
@@ -61,6 +67,22 @@ public class CodecManager {
   public interface CodecErrorReporter {
     void reportError(@NonNull String errMsg);
     void markDrawnOnce();
+  }
+
+  /**
+   * Receives the results of the address space probe on the codec thread. Only VideoPlayerImpl
+   * creates probes, so this stays inside the package.
+   */
+  interface AddressSpaceProbeListener {
+    /**
+     * Called when a probe fails. The player reports it apart from decoder errors: it reports
+     * only its first decoder error, and a probe failure must neither take that place nor be
+     * dropped after an earlier error.
+     */
+    void onAddressSpaceProbeFailed(@NonNull String message);
+
+    /** Called when the probe starts or stops keeping the decoder from starting. */
+    void onDecoderBlockedChanged(boolean blocked);
   }
 
   private enum ProcessFrameStatus {
@@ -72,7 +94,15 @@ public class CodecManager {
   }
 
   public CodecManager(@Nullable CodecErrorReporter reporter) {
+    this(reporter, VideoAddressSpaceProbe.DISABLED, null);
+  }
+
+  CodecManager(@Nullable CodecErrorReporter reporter,
+      @NonNull VideoAddressSpaceProbe addressSpaceProbe,
+      @Nullable AddressSpaceProbeListener probeListener) {
     setReporter(reporter);
+    mAddressSpaceProbe = addressSpaceProbe;
+    mProbeListener = probeListener;
   }
 
   /**
@@ -93,6 +123,7 @@ public class CodecManager {
     }
 
     boolean success = false;
+    setBlockedByProbe(false);
     try {
       int codecCount = MediaCodecList.getCodecCount();
       while (mMediaCodecListNextTryIndex < codecCount) {
@@ -103,6 +134,13 @@ public class CodecManager {
         String decoderName = info.getName();
         if (null == decoderName) {
           continue;
+        }
+        if (!passAddressSpaceProbe(decoderName)) {
+          // Probe the same decoder again on the next initialization instead of falling back
+          // to the decoders after it.
+          mMediaCodecListNextTryIndex--;
+          setBlockedByProbe(true);
+          return;
         }
         Status status = tryInitDecoder(decoderName);
         if (status.mSuccess) {
@@ -116,7 +154,8 @@ public class CodecManager {
       Status status = tryInitDecoderByType(mimeType);
       success = status.mSuccess;
     }
-    if (!success) {
+    // A probe that stopped the decoder has been reported already.
+    if (!success && !mBlockedByProbe) {
       reportError("initDecoder error");
     }
   }
@@ -255,7 +294,46 @@ public class CodecManager {
       return new Status("createDecoderByType Exception: " + e.getMessage());
     }
     String decoderName = mDecoder.getName();
+    if (!passAddressSpaceProbe(decoderName)) {
+      mDecoder.release();
+      mDecoder = null;
+      setBlockedByProbe(true);
+      return new Status("tryInitDecoderByType error: address space probe failed");
+    }
     return configureAndStartDecoder(decoderName);
+  }
+
+  /**
+   * Probes the address space before a MediaTek OMX decoder allocates its output buffers. A
+   * failure is reported in both modes.
+   *
+   * @return false when the decoder must not be started.
+   */
+  private boolean passAddressSpaceProbe(@NonNull String decoderName) {
+    String failure = mAddressSpaceProbe.check(decoderName, mAsset.getFormat());
+    if (failure == null) {
+      return true;
+    }
+    if (mProbeListener != null) {
+      mProbeListener.onAddressSpaceProbeFailed(failure);
+    }
+    return !mAddressSpaceProbe.blocksDecoder();
+  }
+
+  private void setBlockedByProbe(boolean blocked) {
+    if (mBlockedByProbe == blocked) {
+      return;
+    }
+    mBlockedByProbe = blocked;
+    if (mProbeListener != null) {
+      mProbeListener.onDecoderBlockedChanged(blocked);
+    }
+  }
+
+  @VisibleForTesting
+  @Nullable
+  String getStartedDecoderName() {
+    return mDecoderValid ? mDecoderName : null;
   }
 
   private Status configureAndStartDecoder(@NonNull String decoderName) {
