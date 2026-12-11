@@ -1,3 +1,4 @@
+source 'https://github.com/lynx-family/Specs.git'
 source 'https://cdn.cocoapods.org/'
 project './AnimaXExample.xcodeproj'
 
@@ -38,7 +39,8 @@ post_install do |installer|
 end
 
 target 'AnimaXExample' do
-  pod 'AnimaX', :path => pod_path, :subspecs => [
+  test_specs = ENV['ANIMAX_TEXTRA_TESTS'] == '1' ? ['TextraCapiTests'] : []
+  pod 'AnimaX', :path => pod_path, :testspecs => test_specs, :subspecs => [
     'Core',
     'Framework', 
     'RenderBackend/Skity',

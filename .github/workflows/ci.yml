@@ -66,6 +66,8 @@ jobs:
   ios-example-build:
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
+    env:
+      ANIMAX_TEXTRA_TESTS: '1'
     steps:
       - name: Download Source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -73,6 +75,15 @@ jobs:
           path: animax
       - name: Build Example App
         uses: ./animax/.github/actions/ios-example-build
+      - name: Run Textra C API unit tests
+        working-directory: animax/example/darwin/ios/animax_example
+        run: |
+          simulator_id=$(xcrun simctl list devices available -j | jq -er \
+            '[.devices | to_entries[] | select(.key | contains(".iOS-")) |
+              .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild test -workspace AnimaXExample.xcworkspace \
+            -scheme AnimaX-Unit-TextraCapiTests -destination "id=$simulator_id" \
+            -derivedDataPath iOSCoreBuild/DerivedData -parallel-testing-enabled NO
       - name: upload artifact
         uses: lynx-infra/upload-artifact@332ec52e99f7cbf1fbbdc9bcc09280d49147d092
         continue-on-error: true

@@ -23,6 +23,8 @@ class Font {
                                         const std::string& style);
   static std::shared_ptr<Font> MakeFromName(const std::string& family_name,
                                             const std::string& style);
+  static std::shared_ptr<Font> MatchFromName(const std::string& family_name,
+                                             const std::string& style);
 
   static std::unique_ptr<skity::TypefaceDelegate> MakeFallbackDelegate();
 
