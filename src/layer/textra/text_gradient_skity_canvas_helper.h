@@ -5,37 +5,43 @@
 #ifndef ANIMAX_SRC_LAYER_TEXTRA_TEXT_GRADIENT_SKITY_CANVAS_HELPER_H_
 #define ANIMAX_SRC_LAYER_TEXTRA_TEXT_GRADIENT_SKITY_CANVAS_HELPER_H_
 
-#include <textra/platform/skity/skity_canvas_helper.h>
-
 #include <cstdint>
 #include <memory>
 #include <vector>
 
+#include "src/layer/textra/textra_include.h"
+
 namespace skity {
 class Shader;
+class Canvas;
 }  // namespace skity
 
 namespace lynx {
 namespace animax {
 
-class TextGradientSkityCanvasHelper final
-    : public ttoffice::tttext::SkityCanvasHelper {
+class TextGradientSkityCanvasHelper final {
  public:
   TextGradientSkityCanvasHelper(
-      skity::Canvas* canvas,
-      const std::vector<std::shared_ptr<skity::Shader>>& shaders,
+      skity::Canvas *canvas,
+      const std::vector<std::shared_ptr<skity::Shader>> &shaders,
       uint8_t gradient_alpha = 255);
 
-  void DrawGlyphs(const ttoffice::tttext::ITypefaceHelper* font,
-                  uint32_t glyph_count, const uint16_t* glyphs,
-                  const char* text, uint32_t text_bytes, float origin_x,
-                  float origin_y, float* x, float* y,
-                  ttoffice::tttext::Painter* painter) override;
+  ~TextGradientSkityCanvasHelper() = default;
+  TextGradientSkityCanvasHelper(const TextGradientSkityCanvasHelper &) = delete;
+  TextGradientSkityCanvasHelper &operator=(
+      const TextGradientSkityCanvasHelper &) = delete;
+
+  textra_status_t DrawGlyphs(const textra_font_t *font, uint32_t glyph_count,
+                             const uint16_t *glyphs,
+                             textra_write_direction_t direction, float origin_x,
+                             float origin_y, const float *x, const float *y,
+                             const textra_paint_t *paint);
+
+  textra_canvas_options_t GetCanvasOptions();
 
  private:
-  // The base helper keeps its canvas private; cached blob passes call Skity
-  // directly to avoid rebuilding the blob through the base implementation.
-  skity::Canvas* canvas_ = nullptr;
+  static const textra_backend_canvas_api_t &Callbacks();
+  skity::Canvas *canvas_;
   std::vector<std::shared_ptr<skity::Shader>> shaders_;
   uint8_t gradient_alpha_ = 255;
 };

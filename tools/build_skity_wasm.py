@@ -2,6 +2,7 @@
 # Copyright 2025 The Lynx Authors. All rights reserved.
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
+# cspell:words libjsoncpp libfreetype
 import os
 import subprocess
 import shutil
@@ -28,10 +29,12 @@ def main():
         else skity_root
     )
     out_dir = os.path.join(skity_dir, "out/cmake_wasm")
-    built_lib_path = os.path.join(out_dir, "libskity.a")
-    built_lib_path_wgx = os.path.join(out_dir, "module/wgx/libwgsl-cross.a")
-    built_lib_path_json_cpp = os.path.join(out_dir, "third_party/jsoncpp/src/lib_json/libjsoncpp.a")
-    built_lib_path_freetype2 = os.path.join(out_dir, "src/libfreetype2.a")
+    libraries = {
+        "libskity.a": "libskity.a",
+        "libwgsl-cross.a": "module/wgx/libwgsl-cross.a",
+        "libjsoncpp.a": "third_party/jsoncpp/src/lib_json/libjsoncpp.a",
+        "libfreetype2.a": "src/libfreetype2.a",
+    }
     build_type = "Debug" if args.debug else "Release"
     if os.path.exists(out_dir):
         shutil.rmtree(out_dir)
@@ -44,17 +47,15 @@ def main():
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         f"-DCMAKE_BUILD_TYPE={build_type}",
     ], cwd=skity_dir)
-    run(["emmake", "make", "skity"], cwd=out_dir)
+    run([
+        "cmake", "--build", out_dir,
+        "--target", "skity", "--parallel", "6",
+    ], cwd=skity_dir)
     os.makedirs(output_lib_root, exist_ok=True)
-    output_lib_path = os.path.join(output_lib_root, "libskity.a")
-    shutil.copy2(built_lib_path, output_lib_path)
-    output_lib_path_wgx = os.path.join(output_lib_root, "libwgsl-cross.a")
-    shutil.copy2(built_lib_path_wgx, output_lib_path_wgx)
-    output_lib_path_json_cpp = os.path.join(output_lib_root, "libjsoncpp.a")
-    shutil.copy2(built_lib_path_json_cpp, output_lib_path_json_cpp)
-    output_lib_path_freetype2 = os.path.join(output_lib_root, "libfreetype2.a")
-    shutil.copy2(built_lib_path_freetype2, output_lib_path_freetype2)
-    print(f"Copied {built_lib_path} to {output_lib_path}")
-    print(f"Copied {built_lib_path_wgx} to {output_lib_path_wgx}")
+    for name, relative_path in libraries.items():
+        source = os.path.join(out_dir, relative_path)
+        destination = os.path.join(output_lib_root, name)
+        shutil.copy2(source, destination)
+        print(f"Copied {source} to {destination}")
 if __name__ == "__main__":
     main()

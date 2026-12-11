@@ -16,7 +16,13 @@ textra_shared_sources = [
   "text_helper_textra.h",
   "textra_font_manager_factory.cc",
   "textra_font_manager_factory.h",
+  "textra_handle.h",
   "textra_include.h",
+  "textra_line_metrics.h",
+  "textra_skity_font_metrics.h",
+  "textra_skity_font_source.cc",
+  "textra_skity_font_source.h",
+  "textra_skity_paint.h",
 ]
 
 animax_source_set("textra") {
@@ -65,6 +71,6 @@ if (is_wasm) {
     cflags = [ "-fPIC" ]
     cflags_cc = [ "-fno-exceptions" ]
     include_dirs = [ "$textra_search_path/public" ]
-    deps = [ "$textra_search_path/src:textlayout" ]
+    deps = [ "$textra_build_root/src:capi" ]
   }
 }

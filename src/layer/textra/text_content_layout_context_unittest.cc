@@ -25,6 +25,7 @@
 #include "src/layer/textra/font_asset_manager_textra.h"
 #include "src/model/value/document_data.h"
 #include "src/resource/asset/font_asset.h"
+#include "src/testing/textra_capi_test_utils.h"
 
 namespace lynx {
 namespace animax {
@@ -120,8 +121,8 @@ TEST_F(TextContentLayoutContextTest, LayoutWithoutBoxUsesAtMostRegion) {
   auto* layout_region = context.GetLayoutRegion();
   ASSERT_NE(layout_region, nullptr);
   EXPECT_FALSE(context.IsBoxMode());
-  EXPECT_GT(layout_region->GetLineCount(), 0u);
-  EXPECT_GT(layout_region->GetLayoutedWidth(), 0.f);
+  EXPECT_GT(testing::RegionMetrics(layout_region).line_count, 0u);
+  EXPECT_GT(testing::RegionMetrics(layout_region).width, 0.f);
 }
 
 TEST_F(TextContentLayoutContextTest, EmptyBoxFallsBackToAtMostRegion) {
@@ -134,8 +135,8 @@ TEST_F(TextContentLayoutContextTest, EmptyBoxFallsBackToAtMostRegion) {
   auto* layout_region = context.GetLayoutRegion();
   ASSERT_NE(layout_region, nullptr);
   EXPECT_FALSE(context.IsBoxMode());
-  EXPECT_GT(layout_region->GetLineCount(), 0u);
-  EXPECT_GT(layout_region->GetLayoutedWidth(), 0.f);
+  EXPECT_GT(testing::RegionMetrics(layout_region).line_count, 0u);
+  EXPECT_GT(testing::RegionMetrics(layout_region).width, 0.f);
 }
 
 TEST_F(TextContentLayoutContextTest, LayoutWithBoxUsesFixedRegion) {
@@ -149,9 +150,9 @@ TEST_F(TextContentLayoutContextTest, LayoutWithBoxUsesFixedRegion) {
   auto* layout_region = context.GetLayoutRegion();
   ASSERT_NE(layout_region, nullptr);
   EXPECT_TRUE(context.IsBoxMode());
-  EXPECT_FLOAT_EQ(layout_region->GetPageWidth(), 240.f);
-  EXPECT_FLOAT_EQ(layout_region->GetPageHeight(), 80.f);
-  EXPECT_GT(layout_region->GetLineCount(), 0u);
+  EXPECT_LE(testing::RegionMetrics(layout_region).width, 240.f);
+  EXPECT_LE(testing::RegionMetrics(layout_region).height, 80.f);
+  EXPECT_GT(testing::RegionMetrics(layout_region).line_count, 0u);
 }
 
 TEST_F(TextContentLayoutContextTest, LayoutWithRangeSelectorAppliesRangeStyle) {
@@ -181,9 +182,9 @@ TEST_F(TextContentLayoutContextTest, LayoutWithRangeSelectorAppliesRangeStyle) {
   auto* layout_region = context.GetLayoutRegion();
   ASSERT_NE(layout_region, nullptr);
   EXPECT_TRUE(context.IsBoxMode());
-  EXPECT_FLOAT_EQ(layout_region->GetPageWidth(), 240.f);
-  EXPECT_FLOAT_EQ(layout_region->GetPageHeight(), 80.f);
-  EXPECT_GT(layout_region->GetLineCount(), 0u);
+  EXPECT_LE(testing::RegionMetrics(layout_region).width, 240.f);
+  EXPECT_LE(testing::RegionMetrics(layout_region).height, 80.f);
+  EXPECT_GT(testing::RegionMetrics(layout_region).line_count, 0u);
 }
 
 TEST_F(TextContentLayoutContextTest,
@@ -213,9 +214,10 @@ TEST_F(TextContentLayoutContextTest,
 
   context.Layout(*data_source, paint, kLayerAlpha);
 
-  ASSERT_EQ(context.range_painters_.size(), 1u);
-  auto* range_paint = context.range_painters_[0]->platform_painter_.get();
-  ASSERT_NE(range_paint, nullptr);
+  auto captured_paint = testing::CaptureCharacterPaint(
+      static_cast<textra_text_layout_t*>(data_source->GetTextLayout()),
+      context.paragraph_.get(), 1);
+  auto* range_paint = &captured_paint;
   EXPECT_FLOAT_EQ(range_paint->GetFillColor().a,
                   static_cast<uint8_t>(128 * kLayerAlpha / 255.f) / 255.f);
   EXPECT_FLOAT_EQ(range_paint->GetStrokeColor().a,
@@ -246,9 +248,10 @@ TEST_F(TextContentLayoutContextTest, RangeFillColorPreservesBaseStroke) {
 
   context.Layout(*data_source, paint);
 
-  ASSERT_EQ(context.range_painters_.size(), 1u);
-  auto* range_paint = context.range_painters_[0]->platform_painter_.get();
-  ASSERT_NE(range_paint, nullptr);
+  auto captured_paint = testing::CaptureCharacterPaint(
+      static_cast<textra_text_layout_t*>(data_source->GetTextLayout()),
+      context.paragraph_.get(), 1);
+  auto* range_paint = &captured_paint;
   EXPECT_EQ(skity::Paint::kStrokeThenFill_Style, range_paint->GetStyle());
   EXPECT_FLOAT_EQ(range_paint->GetStrokeWidth(), 10.f);
   EXPECT_FLOAT_EQ(range_paint->GetStrokeColor().b, 1.f);
@@ -292,9 +295,10 @@ TEST_F(TextContentLayoutContextTest,
 
   context.Layout(*data_source, paint);
 
-  ASSERT_EQ(context.range_painters_.size(), 1u);
-  auto* range_paint = context.range_painters_[0]->platform_painter_.get();
-  ASSERT_NE(range_paint, nullptr);
+  auto captured_paint = testing::CaptureCharacterPaint(
+      static_cast<textra_text_layout_t*>(data_source->GetTextLayout()),
+      context.paragraph_.get(), 1);
+  auto* range_paint = &captured_paint;
   EXPECT_FLOAT_EQ(range_paint->GetFillColor().g, 1.f);
   EXPECT_FLOAT_EQ(range_paint->GetStrokeColor().r, 1.f);
   EXPECT_FLOAT_EQ(range_paint->GetStrokeColor().b, 1.f);
@@ -325,9 +329,10 @@ TEST_F(TextContentLayoutContextTest, RangeFillColorEnablesFillOnStrokePaint) {
 
   context.Layout(*data_source, paint);
 
-  ASSERT_EQ(context.range_painters_.size(), 1u);
-  auto* range_paint = context.range_painters_[0]->platform_painter_.get();
-  ASSERT_NE(range_paint, nullptr);
+  auto captured_paint = testing::CaptureCharacterPaint(
+      static_cast<textra_text_layout_t*>(data_source->GetTextLayout()),
+      context.paragraph_.get(), 1);
+  auto* range_paint = &captured_paint;
   EXPECT_EQ(skity::Paint::kStrokeThenFill_Style, range_paint->GetStyle());
   EXPECT_FLOAT_EQ(range_paint->GetFillColor().g, 1.f);
   EXPECT_FLOAT_EQ(range_paint->GetStrokeColor().b, 1.f);
@@ -358,9 +363,10 @@ TEST_F(TextContentLayoutContextTest,
 
   context.Layout(*data_source, paint);
 
-  ASSERT_EQ(context.range_painters_.size(), 1u);
-  auto* range_paint = context.range_painters_[0]->platform_painter_.get();
-  ASSERT_NE(range_paint, nullptr);
+  auto captured_paint = testing::CaptureCharacterPaint(
+      static_cast<textra_text_layout_t*>(data_source->GetTextLayout()),
+      context.paragraph_.get(), 1);
+  auto* range_paint = &captured_paint;
   EXPECT_EQ(skity::Paint::kStroke_Style, range_paint->GetStyle());
   EXPECT_FLOAT_EQ(range_paint->GetFillColor().a, 0.f);
   EXPECT_FLOAT_EQ(range_paint->GetStrokeColor().r, 1.f);

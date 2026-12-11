@@ -7,8 +7,10 @@
 namespace lynx {
 namespace animax {
 
-std::shared_ptr<ttoffice::tttext::IFontManager> CreateTextraFontManager() {
-  return std::make_shared<TTSkityFontManager>();
+lynx::animax::textra_capi::SkityFontSource CreateTextraFontManager(
+    std::shared_ptr<skity::FontManager> manager) {
+  return lynx::animax::textra_capi::SkityFontSource(
+      manager ? std::move(manager) : skity::FontManager::RefDefault());
 }
 
 }  // namespace animax

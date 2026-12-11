@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 
+#include "skity/text/font.hpp"
 #include "skity/text/typeface.hpp"
 #include "src/layer/textra/textra_font_manager_factory.h"
 #include "src/layer/textra/textra_include.h"
@@ -15,68 +16,67 @@
 namespace lynx {
 namespace animax {
 
-class TTTextAssetFontManager : public ttoffice::tttext::IFontManager {
- public:
-  TTTextAssetFontManager(const FontAssetMap &font_asset_map,
-                         const std::string &asset_font_name_suffix)
-      : font_asset_map_(font_asset_map),
-        asset_font_name_suffix_(asset_font_name_suffix) {}
-  int countFamilies() const override { return (int)font_asset_map_.size(); }
-  TypefaceRef matchFamilyStyle(
-      const char *family_name,
-      const ttoffice::tttext::FontStyle &style) override {
-    return legacyMakeTypeface(family_name, style);
-  }
-  TypefaceRef matchFamilyStyleCharacter(
-      const char *family_name, const ttoffice::tttext::FontStyle &style,
-      const char **bcp47, int bcp47_count, uint32_t character) override {
-    return legacyMakeTypeface(family_name, style);
-  }
-  TypefaceRef makeFromFile(const char *path, int ttcIndex) override {
-    return nullptr;
-  }
-  TypefaceRef legacyMakeTypeface(
-      const char *family_name,
-      ttoffice::tttext::FontStyle style) const override {
-    if (family_name == nullptr || *family_name == 0) {
-      return nullptr;
-    }
+namespace {
 
-    Font *font = FindFontIgnoreSuffix(family_name);
-    if (font == nullptr) {
-      return nullptr;
-    }
+struct AssetFontSource {
+  const FontAssetMap& fonts;
+  std::string suffix;
 
-    auto &skity_font = font->GetFont();
-    auto type_face = skity_font.GetTypeface();
-    if (type_face == nullptr) {
-      return nullptr;
-    }
-
-    return std::make_shared<skity::textlayout::SkityTypefaceHelper>(type_face);
+  std::shared_ptr<skity::Typeface> Match(const char* family) const {
+    if (!family || !*family) return nullptr;
+    std::string name(family);
+    auto position = name.rfind(suffix + ":");
+    if (position != std::string::npos) name.resize(position);
+    auto it = fonts.find(name);
+    auto* font = it != fonts.end() ? it->second->GetFont() : nullptr;
+    return font ? font->GetFont().GetTypeface() : nullptr;
   }
-
- private:
-  Font *FindFontIgnoreSuffix(const std::string &font_name) const {
-    std::string base_name = font_name;
-    const auto suffix_position = font_name.rfind(asset_font_name_suffix_ + ":");
-    if (suffix_position != std::string::npos) {
-      base_name = font_name.substr(0, suffix_position);
-    }
-    auto it = font_asset_map_.find(base_name);
-    if (it != font_asset_map_.end()) {
-      return it->second->GetFont();
-    }
-    return nullptr;
-  }
-  const FontAssetMap &font_asset_map_;
-  std::string asset_font_name_suffix_;
 };
 
-FontAssetManagerTextra::FontAssetManagerTextra()
-    : FontAssetManager(), font_mgr_collection_(nullptr, [](void *p) {
-        delete static_cast<TTFontMgrCollection *>(p);
-      }) {
+const textra_backend_font_manager_api_t& AssetFontCallbacks() {
+  static const auto callbacks = [] {
+    auto api = lynx::animax::textra_capi::SkityFontSource::ManagerCallbacks();
+    api.destroy = [](void*, void* value) {
+      delete static_cast<AssetFontSource*>(value);
+    };
+    api.count_families = [](void*, void* value, int32_t* count) {
+      *count = static_cast<AssetFontSource*>(value)->fonts.size();
+      return TEXTRA_STATUS_OK;
+    };
+    api.match_family_style = [](void*, void* value, const char* family,
+                                const textra_font_style_t*, void** face) {
+      return lynx::animax::textra_capi::WrapSkityTypeface(
+          static_cast<AssetFontSource*>(value)->Match(family), face);
+    };
+    api.match_family_style_literal = api.match_family_style;
+    api.legacy_make_typeface = api.match_family_style;
+    api.legacy_make_typeface_literal = api.match_family_style;
+    api.match_generic_family = [](void*, void*, const char*,
+                                  const textra_font_style_t*, void** face) {
+      *face = nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    api.match_family_style_character =
+        [](void*, void* value, const char* family,
+           const textra_font_style_t* style, const char* const*, uint32_t,
+           uint32_t, void** face) {
+          return AssetFontCallbacks().match_family_style(nullptr, value, family,
+                                                         style, face);
+        };
+    api.make_from_file = [](void*, void*, const char*, int32_t, void** face) {
+      *face = nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    return api;
+  }();
+  return callbacks;
+}
+
+}  // namespace
+
+FontAssetManagerTextra::FontAssetManagerTextra(
+    std::shared_ptr<skity::FontManager> default_font_manager)
+    : default_font_manager_(std::move(default_font_manager)) {
   static int counter = 0;
   static const std::string prefix = "@_@";
   asset_font_name_suffix_ = prefix + std::to_string(counter++);
@@ -85,7 +85,7 @@ FontAssetManagerTextra::FontAssetManagerTextra()
 FontAssetManagerTextra::~FontAssetManagerTextra() = default;
 
 std::string FontAssetManagerTextra::RedirectNameWithSuffix(
-    const std::string &font_name) const {
+    const std::string& font_name) const {
   auto it = font_asset_map_.find(font_name);
   if (it != font_asset_map_.end()) {
     // Both the collection and the shared shaper cache key by font descriptor.
@@ -96,22 +96,37 @@ std::string FontAssetManagerTextra::RedirectNameWithSuffix(
   return font_name;
 }
 
-void *FontAssetManagerTextra::GetFontMgrCollection() {
+void* FontAssetManagerTextra::GetTextLayout() {
   ThreadAssert::Assert(ThreadAssert::Type::kGPU);
-  if (font_mgr_collection_ != nullptr) {
-    return font_mgr_collection_.get();
-  }
-  auto *collection = new TTFontMgrCollection(CreateTextraFontManager());
+  if (text_layout_) return text_layout_.get();
+  auto system = CreateTextraFontManager(default_font_manager_);
+  auto asset = std::make_unique<AssetFontSource>(
+      AssetFontSource{font_asset_map_, asset_font_name_suffix_});
+  textra_font_manager_options_t asset_options{};
+  asset_options.struct_size = sizeof(asset_options);
+  asset_options.font_manager = asset.get();
+  asset_options.manager_callbacks = &AssetFontCallbacks();
+  asset_options.typeface_callbacks =
+      lynx::animax::textra_capi::SkityTypefaceCallbacks();
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend =
+      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+  options.default_font_manager = system.Get();
+  options.asset_font_manager = &asset_options;
 #if defined(OS_WIN)
-  // Skity's Windows font manager does not provide GetDefaultTypeface(), which
-  // is used for the generic "sans-serif" family. Use a real system family when
-  // the font named by a Lottie document is unavailable on this machine.
-  collection->SetDefaultSystemFontFamily("Segoe UI");
+  constexpr char kDefaultFamily[] = "Segoe UI";
+  options.default_font_family = kDefaultFamily;
+  options.default_font_family_length = sizeof(kDefaultFamily) - 1;
 #endif
-  collection->SetAssetFontManager(std::make_shared<TTTextAssetFontManager>(
-      font_asset_map_, asset_font_name_suffix_));
-  font_mgr_collection_.reset(collection);
-  return font_mgr_collection_.get();
+  if (!options.default_font_manager ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          text_layout_, textra_text_layout_create, &options))) {
+    return nullptr;
+  }
+  system.Adopt();
+  asset.release();
+  return text_layout_.get();
 }
 
 }  // namespace animax

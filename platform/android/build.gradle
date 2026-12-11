@@ -37,7 +37,7 @@ allprojects {
             }
             metadataSources { artifact() }
             content {
-                includeVersion("org.lynxsdk.lynx", "lynxtextra", "0.3.0-rc.2")
+                includeVersion("org.lynxsdk.lynx", "lynxtextra", "0.3.0-rc.5")
             }
         }
         google()

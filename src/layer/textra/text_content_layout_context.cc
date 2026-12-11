@@ -4,8 +4,6 @@
 
 #include "src/layer/textra/text_content_layout_context.h"
 
-#include <textra/platform_helper.h>
-
 #include <algorithm>
 
 #include "base/include/string/string_utils.h"
@@ -18,39 +16,40 @@
 namespace lynx {
 namespace animax {
 namespace {
-using TTHorizontalAlignment = ttoffice::tttext::ParagraphHorizontalAlignment;
+using TTHorizontalAlignment = textra_horizontal_alignment_t;
 TTHorizontalAlignment ToHorizontalAlignment(
     DocumentJustification justification) {
   switch (justification) {
     case DocumentJustification::kLeftAlign:
-      return TTHorizontalAlignment::kLeft;
+      return TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
     case DocumentJustification::kRightAlign:
-      return TTHorizontalAlignment::kRight;
+      return TEXTRA_HORIZONTAL_ALIGNMENT_RIGHT;
     case DocumentJustification::kCenter:
-      return TTHorizontalAlignment::kCenter;
+      return TEXTRA_HORIZONTAL_ALIGNMENT_CENTER;
     case DocumentJustification::kJustifyWithLastLineLeft:
     case DocumentJustification::kJustifyWithLastLineRight:
     case DocumentJustification::kJustifyWithLastLineCenter:
     case DocumentJustification::kJustifyWithLastLineFull:
-      return TTHorizontalAlignment::kJustify;
+      return TEXTRA_HORIZONTAL_ALIGNMENT_JUSTIFY;
     default:
-      return TTHorizontalAlignment::kLeft;
+      return TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
   }
 }
 
-bool ConfigureRangeStyle(
-    const TextContentDataSource::RangeStyle& range_style,
-    const DocumentData& document_data, const skity::Paint& paint,
-    int32_t layer_alpha, ttoffice::tttext::Style& style_for_range,
-    std::vector<std::unique_ptr<ttoffice::tttext::SkityPainter>>&
-        range_painters) {
+bool ConfigureRangeStyle(const TextContentDataSource::RangeStyle& range_style,
+                         const DocumentData& document_data,
+                         const skity::Paint& paint, int32_t layer_alpha,
+                         textra_style_t* style_for_range) {
   if (!range_style.HasStyle()) {
     return false;
   }
 
   if (range_style.skew != 0.f) {
-    style_for_range.SetTextSkew(
-        -std::tan(PathUtil::ToRadians(range_style.skew)));
+    if (!CheckTextra(textra_style_set_text_skew(
+            style_for_range,
+            -std::tan(PathUtil::ToRadians(range_style.skew))))) {
+      return false;
+    }
   }
 
   if (range_style.color.IsEmpty() && range_style.stroke_color.IsEmpty() &&
@@ -59,7 +58,6 @@ bool ConfigureRangeStyle(
     return true;
   }
 
-  auto range_painter = std::make_unique<ttoffice::tttext::SkityPainter>();
   auto range_paint = std::make_unique<skity::Paint>(paint);
   auto layer_alpha_factor = std::clamp(layer_alpha / 255.f, 0.f, 1.f);
   const bool range_has_fill = !range_style.color.IsEmpty();
@@ -86,8 +84,10 @@ bool ConfigureRangeStyle(
         skity::ColorSetARGB(stroke_alpha, stroke_color.GetR(),
                             stroke_color.GetG(), stroke_color.GetB()));
     range_paint->SetStrokeWidth(stroke_width);
-    style_for_range.SetTextStrokeStyle(
-        ttoffice::tttext::TTColor(stroke_color.GetInt()), stroke_width);
+    if (!CheckTextra(textra_style_set_text_stroke(
+            style_for_range, stroke_color.GetInt(), stroke_width))) {
+      return false;
+    }
   }
 
   const auto base_style = range_paint->GetStyle();
@@ -105,10 +105,8 @@ bool ConfigureRangeStyle(
     range_paint->SetStyle(skity::Paint::kFill_Style);
   }
 
-  range_painter->platform_painter_ = std::move(range_paint);
-  style_for_range.SetForegroundPainter(range_painter.get());
-  range_painters.push_back(std::move(range_painter));
-  return true;
+  return CheckTextra(lynx::animax::textra_capi::SetSkityForegroundPaint(
+      style_for_range, *range_paint));
 }
 }  // namespace
 
@@ -123,88 +121,104 @@ void TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
       (box_size && !box_size->IsEmpty()) ? box_size->GetY() : 0.f;
   is_box_mode_ = box_width > 0 && box_height > 0;
 
-  // Create paragraph
-  ttoffice::tttext::ParagraphStyle paragraph_style;
-  paragraph_ = TTParagraph::Create();
-  paragraph_style.SetHorizontalAlign(
-      ToHorizontalAlignment(document_data.GetJustification()));
-  paragraph_style.SetLineHeightInPx(document_data.GetLineHeight(),
-                                    ttoffice::tttext::RulerType::kExact);
-  paragraph_style.SetVerticalAlign(
-      ttoffice::tttext::ParagraphVerticalAlignment::kTop);
-  paragraph_style.SetLineHeightOverride(true);
-  paragraph_->SetParagraphStyle(&paragraph_style);
+  layout_region_.reset();
+  paragraph_.reset();
+  auto* engine =
+      static_cast<textra_text_layout_t*>(data_source.GetTextLayout());
+  if (!engine) return;
 
-  // Text size
-  float text_size = data_source.GetTextSize();
-
-  // Set tracking
-  constexpr float size_scale = 100.f;
-  float tracking = data_source.GetTracking() * text_size / size_scale;
-
-  ttoffice::tttext::Style style;
-  style.SetLetterSpacing(tracking);
-  // Set font descriptor
-  ttoffice::tttext::FontDescriptor font_descriptor;
-  font_descriptor.font_family_list_.clear();
-
-  font_descriptor.font_family_list_.push_back(data_source.GetFontName());
-
+  lynx::animax::textra_capi::Paragraph paragraph;
+  lynx::animax::textra_capi::ParagraphStyle paragraph_style;
+  lynx::animax::textra_capi::Style style;
+  lynx::animax::textra_capi::FontDescriptor descriptor;
+  lynx::animax::textra_capi::Context context;
+  lynx::animax::textra_capi::Region region;
+  textra_paragraph_options_t paragraph_options{};
+  paragraph_options.struct_size = sizeof(paragraph_options);
+  auto name = data_source.GetFontName();
+  textra_font_style_t font_style{400, 5, TEXTRA_FONT_SLANT_UPRIGHT};
   auto* font_asset = data_source.GetFontAsset();
   if (font_asset && font_asset->GetFont()) {
-    // enum values are all same, see skity/text/font_style.hpp and
-    // textra/font_info.h
-    auto& style = font_asset->GetFont()->GetFontStyle();
-    font_descriptor.font_style_.SetWidth(style.width());
-    font_descriptor.font_style_.SetWeight(style.weight());
-    font_descriptor.font_style_.SetSlant(style.slant());
+    const auto& native_style = font_asset->GetFont()->GetFontStyle();
+    font_style = {native_style.weight(),
+                  static_cast<uint32_t>(native_style.width()),
+                  static_cast<textra_font_slant_t>(native_style.slant())};
   }
-
-  style.SetFontDescriptor(font_descriptor);
-
-  // Set text size
-  style.SetTextSize(text_size);
-
-  // Config TT_Painter
-  tt_painter_.platform_painter_ = std::make_unique<skity::Paint>(paint);
-  style.SetForegroundPainter(&tt_painter_);
-  range_painters_.clear();
-
-  // Add Text Run
-  paragraph_->AddTextRun(&style, document_data.GetText().c_str());
-  const size_t text_length = paragraph_->GetCharCount();
-
-  // Add Text Range Selector
-  auto range_styles = data_source.GetRangeAnimatorPropertyList(text_length);
-  for (const auto& range_style : range_styles) {
-    ttoffice::tttext::Style style_for_range;
-    if (!ConfigureRangeStyle(range_style, document_data, paint, layer_alpha,
-                             style_for_range, range_painters_)) {
-      continue;
+  const float text_size = data_source.GetTextSize();
+  constexpr float kTrackingScale = 100.f;
+  const auto& text = document_data.GetText();
+  if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          paragraph, textra_paragraph_create, &paragraph_options)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          paragraph_style, textra_paragraph_style_create)) ||
+      !CheckTextra(textra_paragraph_style_set_horizontal_alignment(
+          paragraph_style.get(),
+          ToHorizontalAlignment(document_data.GetJustification()))) ||
+      !CheckTextra(textra_paragraph_style_set_line_height(
+          paragraph_style.get(), document_data.GetLineHeight(),
+          TEXTRA_LINE_HEIGHT_RULE_EXACT)) ||
+      !CheckTextra(textra_paragraph_style_set_vertical_alignment(
+          paragraph_style.get(), TEXTRA_VERTICAL_ALIGNMENT_TOP)) ||
+      !CheckTextra(textra_paragraph_style_set_line_height_override(
+          paragraph_style.get(), true)) ||
+      !CheckTextra(textra_paragraph_set_paragraph_style(
+          paragraph.get(), paragraph_style.get())) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          style, textra_style_create)) ||
+      !CheckTextra(textra_style_set_letter_spacing(
+          style.get(),
+          data_source.GetTracking() * text_size / kTrackingScale)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          descriptor, textra_font_descriptor_create)) ||
+      !CheckTextra(textra_font_descriptor_add_family(
+          descriptor.get(), name.data(), name.size(), true)) ||
+      !CheckTextra(textra_font_descriptor_set_font_style(descriptor.get(),
+                                                         &font_style)) ||
+      !CheckTextra(
+          textra_style_set_font_descriptor(style.get(), descriptor.get())) ||
+      !CheckTextra(textra_style_set_text_size(style.get(), text_size)) ||
+      !CheckTextra(lynx::animax::textra_capi::SetSkityForegroundPaint(
+          style.get(), paint)) ||
+      !CheckTextra(textra_paragraph_add_text_run(paragraph.get(), style.get(),
+                                                 text.data(), text.size()))) {
+    return;
+  }
+  uint32_t text_length = 0;
+  if (!CheckTextra(
+          textra_paragraph_get_char_count(paragraph.get(), &text_length)))
+    return;
+  for (const auto& range :
+       data_source.GetRangeAnimatorPropertyList(text_length)) {
+    if (!range.HasStyle()) continue;
+    lynx::animax::textra_capi::Style range_style;
+    textra_text_range_t characters{static_cast<uint32_t>(range.segment_start),
+                                   static_cast<uint32_t>(range.segment_end)};
+    if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+            range_style, textra_style_create)) ||
+        !ConfigureRangeStyle(range, document_data, paint, layer_alpha,
+                             range_style.get()) ||
+        !CheckTextra(textra_paragraph_apply_style(
+            paragraph.get(), range_style.get(), &characters))) {
+      return;
     }
-    paragraph_->ApplyStyleInRange(
-        style_for_range, range_style.segment_start,
-        range_style.segment_end - range_style.segment_start);
   }
-
-  // Layout
-  ttoffice::tttext::TTTextContext context;
-  ttoffice::tttext::TextLayout text_layout(
-      static_cast<TTFontMgrCollection*>(data_source.GetFontMgrCollection()),
-      ttoffice::tttext::PlatformHelper::GetSelfRenderingBackend(
-          ttoffice::tttext::RenderingBackend::kSkity));
-  if (is_box_mode_) {
-    // Layout by text box
-    layout_region_ =
-        std::make_unique<ttoffice::tttext::LayoutRegion>(box_width, box_height);
-  } else {
-    // Layout one line with at most width mode
-    layout_region_ = std::make_unique<ttoffice::tttext::LayoutRegion>(
-        ttoffice::tttext::LAYOUT_MAX_UNITS, ttoffice::tttext::LAYOUT_MAX_UNITS,
-        ttoffice::tttext::LayoutMode::kAtMost,
-        ttoffice::tttext::LayoutMode::kAtMost);
-  }
-  text_layout.Layout(paragraph_.get(), layout_region_.get(), context);
+  textra_layout_region_options_t options{};
+  options.struct_size = sizeof(options);
+  options.width = is_box_mode_ ? box_width : 1e6f;
+  options.height = is_box_mode_ ? box_height : 1e6f;
+  options.width_mode = options.height_mode =
+      is_box_mode_ ? TEXTRA_LAYOUT_MODE_DEFINITE : TEXTRA_LAYOUT_MODE_AT_MOST;
+  if (!CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          context, textra_text_context_create)) ||
+      !CheckTextra(lynx::animax::textra_capi::CreateHandle(
+          region, textra_layout_region_create, &options)))
+    return;
+  textra_layout_flow_t flow{};
+  if (!CheckTextra(textra_text_layout_layout(
+          engine, paragraph.get(), region.get(), context.get(), &flow)))
+    return;
+  paragraph_ = std::move(paragraph);
+  layout_region_ = std::move(region);
 }
 
 }  // namespace animax

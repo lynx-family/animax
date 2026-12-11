@@ -19,6 +19,7 @@ animax_video_wasm_path =
 # third party deps
 # textra
 textra_search_path = rebase_path("../third_party/lynx-textra")
+textra_build_root = textra_search_path
 textra_target_name = "lynxtextra"
 
 # skity
