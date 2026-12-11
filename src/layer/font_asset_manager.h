@@ -23,7 +23,7 @@ class FontAssetManager {
 
   FontAssetMap& GetFontAssetMap() { return font_asset_map_; }
 
-  virtual void* GetFontMgrCollection() {
+  virtual void* GetTextLayout() {
     ThreadAssert::Assert(ThreadAssert::Type::kGPU);
     return nullptr;
   }

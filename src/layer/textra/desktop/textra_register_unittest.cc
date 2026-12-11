@@ -14,20 +14,19 @@ namespace lynx::animax {
 
 TEST(TextraRegisterDeathTest, RegistersTextraAndKeepsTheSameHelper) {
   // Keep the process-wide registration isolated from other text helper tests.
-  EXPECT_EXIT(std::exit([] {
-                ThreadAssert::Init(ThreadAssert::Type::kGPU);
-                RegisterAnimaXTextraDesktop();
-                auto* registered_helper = &TextHelper::Impl();
-                auto font_manager = registered_helper->CreateFontAssetManager();
-                const bool uses_textra =
-                    font_manager->GetFontMgrCollection() != nullptr;
+  EXPECT_EXIT(
+      std::exit([] {
+        ThreadAssert::Init(ThreadAssert::Type::kGPU);
+        RegisterAnimaXTextraDesktop();
+        auto* registered_helper = &TextHelper::Impl();
+        auto font_manager = registered_helper->CreateFontAssetManager();
+        const bool uses_textra = font_manager->GetTextLayout() != nullptr;
 
-                RegisterAnimaXTextraDesktop();
-                const bool same_helper =
-                    registered_helper == &TextHelper::Impl();
-                return uses_textra && same_helper ? EXIT_SUCCESS : EXIT_FAILURE;
-              }()),
-              testing::ExitedWithCode(EXIT_SUCCESS), "");
+        RegisterAnimaXTextraDesktop();
+        const bool same_helper = registered_helper == &TextHelper::Impl();
+        return uses_textra && same_helper ? EXIT_SUCCESS : EXIT_FAILURE;
+      }()),
+      testing::ExitedWithCode(EXIT_SUCCESS), "");
 }
 
 }  // namespace lynx::animax

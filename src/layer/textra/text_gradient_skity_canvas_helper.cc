@@ -19,12 +19,9 @@ namespace animax {
 namespace {
 
 std::shared_ptr<skity::TextBlob> BuildTextBlob(
-    const ttoffice::tttext::ITypefaceHelper* font, uint32_t glyph_count,
+    const textra_host::SkityTypeface* font, uint32_t glyph_count,
     const uint16_t* glyphs, float* x, float* y,
-    const ttoffice::tttext::Painter& painter, const skity::Paint& paint) {
-  const auto* typeface =
-      reinterpret_cast<const skity::textlayout::SkityTypefaceHelper*>(font);
-
+    const textra_backend_paint_t& painter, const skity::Paint& paint) {
   std::vector<skity::GlyphID> glyph_vector;
   std::vector<float> position_x;
   std::vector<float> position_y;
@@ -38,22 +35,18 @@ std::shared_ptr<skity::TextBlob> BuildTextBlob(
   }
 
   std::vector<skity::TextRun> runs;
-  skity::Font skity_font(typeface->GetTypeface(), paint.GetTextSize());
+  skity::Font skity_font(font->face, paint.GetTextSize());
   skity_font.SetHinting(skity::Font::FontHinting::kSlight);
-  skity_font.SetEmbolden(painter.IsBold());
-  skity_font.SetSkewX(
-      (painter.IsItalic() ? ttoffice::tttext::FAKE_ITALIC_SKEW : 0.f) +
-      painter.GetTextSkew());
+  skity_font.SetEmbolden(painter.bold);
+  skity_font.SetSkewX((painter.italic ? -0.25f : 0.f) + painter.text_skew);
   runs.emplace_back(skity_font, glyph_vector, position_x, position_y);
   return std::make_shared<skity::TextBlob>(runs);
 }
 
-bool HasColorGlyphs(const ttoffice::tttext::ITypefaceHelper* font,
+bool HasColorGlyphs(const textra_host::SkityTypeface* font,
                     uint32_t glyph_count, const uint16_t* glyphs,
                     const skity::Paint& paint) {
-  const auto* typeface_helper =
-      reinterpret_cast<const skity::textlayout::SkityTypefaceHelper*>(font);
-  const auto& typeface = typeface_helper->GetTypeface();
+  const auto& typeface = font->face;
   if (typeface->ContainsColorTable()) {
     return true;
   }
@@ -79,20 +72,20 @@ bool HasColorGlyphs(const ttoffice::tttext::ITypefaceHelper* font,
 void DrawTextBlobPass(skity::Canvas* canvas,
                       const std::shared_ptr<skity::TextBlob>& text_blob,
                       float origin_x, float origin_y, skity::Paint paint,
-                      const ttoffice::tttext::Painter& painter,
+                      const textra_backend_paint_t& painter,
                       bool copy_text_shadows) {
-  const auto& shadow_list = painter.GetShadowList();
-  if (copy_text_shadows && !shadow_list.empty()) {
+  if (copy_text_shadows && painter.shadow_count) {
     skity::Paint shadow_paint = paint;
-    for (const auto& shadow : shadow_list) {
-      shadow_paint.SetColor(shadow.color_);
-      if (shadow.blur_radius_ != 0) {
+    for (uint32_t i = 0; i < painter.shadow_count; ++i) {
+      const auto& shadow = painter.shadows[i];
+      shadow_paint.SetColor(shadow.color);
+      if (shadow.blur_radius != 0) {
         std::shared_ptr<skity::MaskFilter> filter = skity::MaskFilter::MakeBlur(
-            skity::BlurStyle::kNormal, shadow.blur_radius_);
+            skity::BlurStyle::kNormal, shadow.blur_radius);
         shadow_paint.SetMaskFilter(filter);
       }
-      canvas->DrawTextBlob(text_blob, origin_x + shadow.offset_[0],
-                           origin_y + shadow.offset_[1], shadow_paint);
+      canvas->DrawTextBlob(text_blob, origin_x + shadow.offset_x,
+                           origin_y + shadow.offset_y, shadow_paint);
     }
   }
 
@@ -105,9 +98,20 @@ TextGradientSkityCanvasHelper::TextGradientSkityCanvasHelper(
     skity::Canvas* canvas,
     const std::vector<std::shared_ptr<skity::Shader>>& shaders,
     uint8_t gradient_alpha)
-    : SkityCanvasHelper(canvas),
-      canvas_(canvas),
+    : canvas_(canvas),
+      context_{canvas},
+      callbacks_(textra_host::SkityCanvasCallbacks()),
       gradient_alpha_(gradient_alpha) {
+  callbacks_.draw_glyphs = [](void* userdata, void*, void* face, uint32_t count,
+                              const uint16_t* glyphs, const char* text,
+                              uint32_t text_bytes, float origin_x,
+                              float origin_y, float* x, float* y,
+                              const textra_backend_paint_t* paint) {
+    static_cast<TextGradientSkityCanvasHelper*>(userdata)->DrawGlyphs(
+        static_cast<textra_host::SkityTypeface*>(face), count, glyphs, text,
+        text_bytes, origin_x, origin_y, x, y, paint);
+    return TEXTRA_STATUS_OK;
+  };
   shaders_.reserve(shaders.size());
   for (const auto& shader : shaders) {
     if (shader) {
@@ -116,20 +120,32 @@ TextGradientSkityCanvasHelper::TextGradientSkityCanvasHelper(
   }
 }
 
+textra_canvas_options_t TextGradientSkityCanvasHelper::GetCanvasOptions() {
+  textra_canvas_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend =
+      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+  options.native_canvas = &context_;
+  options.callbacks = &callbacks_;
+  options.userdata = this;
+  return options;
+}
+
 void TextGradientSkityCanvasHelper::DrawGlyphs(
-    const ttoffice::tttext::ITypefaceHelper* font, uint32_t glyph_count,
+    textra_host::SkityTypeface* font, uint32_t glyph_count,
     const uint16_t* glyphs, const char* text, uint32_t text_bytes,
     float origin_x, float origin_y, float* x, float* y,
-    ttoffice::tttext::Painter* painter) {
-  skity::Paint source_paint = *ToSkityPaint(painter);
+    const textra_backend_paint_t* painter) {
+  skity::Paint source_paint = textra_host::MakeSkityPaint(*painter).value;
   const auto source_style = source_paint.GetStyle();
   const bool supports_gradient =
       source_style == skity::Paint::kFill_Style ||
       source_style == skity::Paint::kStrokeAndFill_Style ||
       source_style == skity::Paint::kStrokeThenFill_Style;
   if (shaders_.empty() || !supports_gradient) {
-    SkityCanvasHelper::DrawGlyphs(font, glyph_count, glyphs, text, text_bytes,
-                                  origin_x, origin_y, x, y, painter);
+    textra_host::SkityCanvasCallbacks().draw_glyphs(
+        nullptr, &context_, font, glyph_count, glyphs, text, text_bytes,
+        origin_x, origin_y, x, y, painter);
     return;
   }
 
@@ -137,8 +153,9 @@ void TextGradientSkityCanvasHelper::DrawGlyphs(
   // not consume the text shader. Keep the original single pass so multi-pass
   // gradient rendering does not draw the color glyph repeatedly.
   if (HasColorGlyphs(font, glyph_count, glyphs, source_paint)) {
-    SkityCanvasHelper::DrawGlyphs(font, glyph_count, glyphs, text, text_bytes,
-                                  origin_x, origin_y, x, y, painter);
+    textra_host::SkityCanvasCallbacks().draw_glyphs(
+        nullptr, &context_, font, glyph_count, glyphs, text, text_bytes,
+        origin_x, origin_y, x, y, painter);
     return;
   }
 
