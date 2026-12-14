@@ -7,6 +7,9 @@
 
 #include <ace/xcomponent/native_interface_xcomponent.h>
 
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 
 namespace lynx {
@@ -26,6 +29,20 @@ class XComponentCallback {
 
 class XComponentAdapter {
  public:
+  // Serializes eglSwapBuffers on the GPU thread against XComponent surface
+  // teardown on the UI thread.
+  struct SurfaceGate {
+    std::mutex mutex;
+    std::atomic<bool> valid{true};
+
+    bool IsValid() const { return valid.load(std::memory_order_acquire); }
+
+    void Invalidate() {
+      valid.store(false, std::memory_order_release);
+      std::lock_guard<std::mutex> lock(mutex);
+    }
+  };
+
   static XComponentAdapter &GetInstance();
 
   void RegisterCallback(OH_NativeXComponent *xcomponent,
@@ -36,11 +53,15 @@ class XComponentAdapter {
   void OnSurfaceChanged(OH_NativeXComponent *component, void *window);
   void OnSurfaceDestroyed(OH_NativeXComponent *component, void *window);
 
+  std::shared_ptr<SurfaceGate> FindSurfaceGate(void *window);
+
  private:
   XComponentAdapter();
 
   OH_NativeXComponent_Callback callback_;
   std::unordered_map<OH_NativeXComponent *, XComponentCallback *> callback_map_;
+  std::mutex gates_mutex_;
+  std::unordered_map<void *, std::shared_ptr<SurfaceGate>> window_gates_;
 };
 
 }  // namespace animax
