@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 
 #include <cstring>
+#include <utility>
 
 #include "src/base/gl/gl_util.h"
 #include "src/base/gl/harmony/animax_egl_surface.h"
@@ -14,6 +15,7 @@
 #include "src/base/gl/harmony/gl_context_harmony.h"
 #include "src/base/log/log.h"
 #include "src/base/thread/thread_assert.h"
+#include "src/base/util/harmony/xcomponent_adapter.h"
 #include "src/render/drawable_gl.h"
 #include "src/render/drawable_sw.h"
 #include "src/render/surface_gl.h"
@@ -26,13 +28,15 @@ namespace /* AnimaXSurfaceHarmonyGL */ {
 
 class AnimaXSurfaceHarmonyGL : public AnimaXSurfaceHarmony {
  public:
-  AnimaXSurfaceHarmonyGL(OHNativeWindow* window, AnimaXEGLSurface egl_surface,
-                         std::unique_ptr<Surface> draw_surface, int32_t width,
-                         int32_t height)
+  AnimaXSurfaceHarmonyGL(
+      OHNativeWindow* window, AnimaXEGLSurface egl_surface,
+      std::unique_ptr<Surface> draw_surface, int32_t width, int32_t height,
+      std::shared_ptr<XComponentAdapter::SurfaceGate> surface_gate)
       : AnimaXSurfaceHarmony(width, height),
         window_{window},
         egl_surface_(std::move(egl_surface)),
-        draw_surface_(std::move(draw_surface)) {
+        draw_surface_(std::move(draw_surface)),
+        surface_gate_(std::move(surface_gate)) {
     DCHECK(AnimaXEGLContext::Instance().IsCurrent());
   }
 
@@ -47,10 +51,15 @@ class AnimaXSurfaceHarmonyGL : public AnimaXSurfaceHarmony {
   }
 
   void Flush() override {
-    if (egl_surface_.MakeCurrent()) {
-      draw_surface_->Flush();
-      egl_surface_.Flush();
+    if (!surface_gate_->IsValid() || !egl_surface_.MakeCurrent()) {
+      return;
     }
+    draw_surface_->Flush();
+    std::lock_guard<std::mutex> lock(surface_gate_->mutex);
+    if (!surface_gate_->IsValid()) {
+      return;
+    }
+    egl_surface_.Flush();
   }
 
   animax::Canvas* Canvas() override { return draw_surface_->GetCanvas(); }
@@ -85,6 +94,7 @@ class AnimaXSurfaceHarmonyGL : public AnimaXSurfaceHarmony {
   OHNativeWindow* window_ = nullptr;
   AnimaXEGLSurface egl_surface_{};
   std::unique_ptr<Surface> draw_surface_{};
+  std::shared_ptr<XComponentAdapter::SurfaceGate> surface_gate_;
 };
 
 class AnimaXSurfaceHarmonySW : public AnimaXSurfaceHarmony {
@@ -202,6 +212,11 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceHarmony::Make(
     animax_surface.reset(new AnimaXSurfaceHarmonySW(
         native_window, width, height, buffer, std::move(draw_surface)));
   } else {
+    auto surface_gate =
+        XComponentAdapter::GetInstance().FindSurfaceGate(native_window);
+    if (!surface_gate) {
+      return nullptr;
+    }
     // Ensures the EGLContext is properly initialized and set as current.
     // This is crucial if it's the initial usage of an EGLContext within the
     // AnimaX_GPU thread.
@@ -213,9 +228,9 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceHarmony::Make(
                                enable_anti_aliasing);
     auto draw_surface = std::make_unique<SurfaceGL>(drawable);
 
-    animax_surface.reset(
-        new AnimaXSurfaceHarmonyGL{native_window, std::move(egl_surface),
-                                   std::move(draw_surface), width, height});
+    animax_surface.reset(new AnimaXSurfaceHarmonyGL{
+        native_window, std::move(egl_surface), std::move(draw_surface), width,
+        height, std::move(surface_gate)});
   }
 
   return animax_surface;
