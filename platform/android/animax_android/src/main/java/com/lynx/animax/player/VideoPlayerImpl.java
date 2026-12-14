@@ -34,13 +34,37 @@ public class VideoPlayerImpl extends AbsVideoPlayer
 
   private volatile boolean mIsDestroyed = false;
 
+  // Set on the codec thread while the address space probe keeps the decoder from starting, and
+  // read on the GL thread so that updateSurface does not wait for frames that never come.
+  private volatile boolean mDecoderBlocked = false;
+
+  private final CodecManager.AddressSpaceProbeListener mProbeListener =
+      new CodecManager.AddressSpaceProbeListener() {
+        @Override
+        public void onAddressSpaceProbeFailed(@NonNull String message) {
+          runNowOrPostToGLThread(new Runnable() {
+            @Override
+            public void run() {
+              reportErrorWithoutCounting(message);
+            }
+          });
+        }
+
+        @Override
+        public void onDecoderBlockedChanged(boolean blocked) {
+          mDecoderBlocked = blocked;
+        }
+      };
+
   public VideoPlayerImpl(long nativePlayer, @NonNull VideoPlayerConfig config) {
     super(nativePlayer, config);
     initCodecThread();
+    final VideoAddressSpaceProbe addressSpaceProbe =
+        VideoAddressSpaceProbe.fromSettings(config.getServiceRegistry());
     postToCodecThread(new Runnable() {
       @Override
       public void run() {
-        mCodecManager = new CodecManager(VideoPlayerImpl.this);
+        mCodecManager = new CodecManager(VideoPlayerImpl.this, addressSpaceProbe, mProbeListener);
         mCodecManager.resetDecoderState();
       }
     });
@@ -98,7 +122,7 @@ public class VideoPlayerImpl extends AbsVideoPlayer
 
   @Override
   public boolean updateSurface(int toFrame) {
-    if (mIsDestroyed) {
+    if (mIsDestroyed || mDecoderBlocked) {
       return false;
     }
 
