@@ -36,6 +36,8 @@ runs:
       run: |-
         cd "$GITHUB_WORKSPACE/animax"
         source tools/envsetup.sh
+        # bundle_install.sh installs gems under the physical checkout root.
+        export BUNDLE_PATH="$(pwd -P)"
         VERSION="${{ inputs.version }}"
         RELEASE_TAG="${{ inputs.release_tag }}"
         SOURCE_ZIP_NAME="AnimaX-${VERSION}.zip"
@@ -58,7 +60,7 @@ runs:
           --repo AnimaX \
           --tag "$RELEASE_TAG" \
           --output_type both \
-          --cache_path .bundle
+          --cache_path "$BUNDLE_PATH"
 
         mkdir -p source_package/AnimaX
         while IFS= read -r -d '' header; do
@@ -96,9 +98,20 @@ runs:
         cp -R third_party/lynx/third_party/napi/include source_package/third_party/lynx/third_party/napi/include
 
         (cd source_package && zip -r "../$SOURCE_ZIP_NAME" AnimaX base include src/jsbridge src/base/log third_party/lynx/third_party/binding third_party/lynx/third_party/napi)
-        unzip -l "$SOURCE_ZIP_NAME" | grep -q "src/jsbridge/bindings/animax/ios/use_mod_animax.mm"
-        unzip -l "$SOURCE_ZIP_NAME" | grep -q "third_party/lynx/third_party/binding/common/value.cc"
-        unzip -l "$SOURCE_ZIP_NAME" | grep -q "third_party/lynx/third_party/napi/include/primjs_napi_defines.h"
+        # The shared packager may already have archived a dependency's .git directory or file.
+        git_metadata='(^|/)\.git(/|$)'
+        zip_entries=$(unzip -Z1 "$SOURCE_ZIP_NAME")
+        if grep -Eq "$git_metadata" <<< "$zip_entries"; then
+          zip -dq "$SOURCE_ZIP_NAME" '.git' '.git/*' '*/.git' '*/.git/*'
+          zip_entries=$(unzip -Z1 "$SOURCE_ZIP_NAME")
+          if grep -Eq "$git_metadata" <<< "$zip_entries"; then
+            echo "Unexpected Git metadata in $SOURCE_ZIP_NAME" >&2
+            exit 1
+          fi
+        fi
+        unzip -tqq "$SOURCE_ZIP_NAME" "src/jsbridge/bindings/animax/ios/use_mod_animax.mm"
+        unzip -tqq "$SOURCE_ZIP_NAME" "third_party/lynx/third_party/binding/common/value.cc"
+        unzip -tqq "$SOURCE_ZIP_NAME" "third_party/lynx/third_party/napi/include/primjs_napi_defines.h"
 
         export ANIMAX_SOURCE_ZIP_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${SOURCE_ZIP_NAME}"
         export ANIMAX_SOURCE_ZIP_SHA256="$(shasum -a 256 "$SOURCE_ZIP_NAME" | awk '{print $1}')"
