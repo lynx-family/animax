@@ -209,15 +209,31 @@ class AnimaXImageSurfaceAndroidSW : public AnimaXSurfaceAndroid {
   std::unique_ptr<Surface> draw_surface_;
 };
 
+std::unique_ptr<SurfaceTextureAndroid> MakeSurfaceTexture(
+    const AnimaXSurfaceDrawableAndroid& drawable) {
+  if (drawable.GetType() != AnimaXSurfaceDrawableAndroid::Type::kTextureView) {
+    return nullptr;
+  }
+  auto* env = base::android::AttachCurrentThread();
+  auto texture = drawable.GetSurfaceTexture();
+  if (drawable.IsTextureFirstFrameAware()) {
+    return std::make_unique<FirstFrameAwareSurfaceTextureAndroid>(
+        env, texture.Get());
+  }
+  return std::make_unique<SurfaceTextureAndroid>(env, texture.Get());
+}
+
 class AnimaXSurfaceAndroidVk : public AnimaXSurfaceAndroid {
  public:
-  AnimaXSurfaceAndroidVk(
-      std::unique_ptr<animax::SurfaceTextureAndroid> surface_texture,
-      AndroidNativeWindow window, const SurfaceDrawableDescription& desc)
+  AnimaXSurfaceAndroidVk(const AnimaXSurfaceDrawableAndroid& drawable,
+                         AndroidNativeWindow window,
+                         const SurfaceDrawableDescription& desc)
       : AnimaXSurfaceAndroid(desc.width, desc.height),
-        surface_texture_(std::move(surface_texture)),
         window_{std::move(window)} {
     CreateDrawSurface(desc);
+    if (Valid()) {
+      surface_texture_ = MakeSurfaceTexture(drawable);
+    }
   }
 
   ~AnimaXSurfaceAndroidVk() override = default;
@@ -275,7 +291,7 @@ class AnimaXSurfaceAndroidVk : public AnimaXSurfaceAndroid {
  private:
   void CreateDrawSurface(const SurfaceDrawableDescription& desc) {
     enable_anti_aliasing_ = desc.enable_anti_aliasing;
-    auto context = ContextVk::GetGPUContext();
+    auto context = ContextVk::Current().GetGPUContext();
     if (!context) {
       ANIMAX_LOGE("Failed to get Vulkan GPU context");
       return;
@@ -323,18 +339,19 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
   auto width = surface_drawable.GetWidth();
   auto height = surface_drawable.GetHeight();
   // Rendering intent from Java (GL/Vulkan/Software), used directly as the
-  // initial backend. A kVulkan intent only means "attempt" -- the Vulkan probe
-  // below (ContextVk::GetGPUContext + AnimaXSurfaceAndroidVk::Valid) performs
-  // the real capability check and falls back to GL on any failure.
+  // initial backend. A kVulkan intent only means "attempt": the Vulkan probe
+  // below (ContextVk::GetGPUContext) performs the real capability check. GL
+  // is selected only when this GPU thread never established Vulkan; once
+  // Vulkan is established the thread keeps it across surface failures.
   AnimaXBackend backend =
       static_cast<AnimaXBackend>(surface_drawable.GetRenderIntent());
-  JNIEnv* env = base::android::AttachCurrentThread();
   std::unique_ptr<AnimaXSurface> animax_surface{};
   auto desc = SurfaceDrawableDescription{
       width, height, surface_drawable.IsAntiAliasingEnabled()};
 
   switch (surface_drawable.GetType()) {
     case AnimaXSurfaceDrawableAndroid::Type::kBitmapBufferGroup: {
+      JNIEnv* env = base::android::AttachCurrentThread();
       auto bitmap_buffer_group =
           std::make_unique<lynx::animax::BitmapBufferGroup>(
               env, surface_drawable.GetBitmapBufferGroup().Get());
@@ -347,21 +364,6 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
     }
     case AnimaXSurfaceDrawableAndroid::Type::kTextureView:
     case AnimaXSurfaceDrawableAndroid::Type::kSurfaceView: {
-      // native SurfaceTexture is a wrapper of Java_SurfaceTexture
-      std::unique_ptr<lynx::animax::SurfaceTextureAndroid> surface_texture{};
-      if (surface_drawable.GetType() ==
-          AnimaXSurfaceDrawableAndroid::Type::kTextureView) {
-        if (surface_drawable.IsTextureFirstFrameAware()) {
-          surface_texture = std::make_unique<
-              lynx::animax::FirstFrameAwareSurfaceTextureAndroid>(
-              env, surface_drawable.GetSurfaceTexture().Get());
-        } else {
-          surface_texture =
-              std::make_unique<lynx::animax::SurfaceTextureAndroid>(
-                  env, surface_drawable.GetSurfaceTexture().Get());
-        }
-      }
-
       auto android_native_window = AndroidNativeWindow(
           surface_drawable.GetSurface().Get(), width, height);
 
@@ -372,48 +374,32 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
 
       if (backend == AnimaXBackend::kSoftware) {
         animax_surface.reset(
-            new AnimaXSurfaceAndroidSW(std::move(surface_texture),
+            new AnimaXSurfaceAndroidSW(MakeSurfaceTexture(surface_drawable),
                                        std::move(android_native_window), desc));
       } else {
         // Try Vulkan first: check if the system supports Vulkan and the skity
         // engine can create a Vulkan GPU context
+        auto& context_vk = ContextVk::Current();
         std::shared_ptr<skity::GPUContext> vk_context =
-            backend == AnimaXBackend::kVulkan ? ContextVk::GetGPUContext()
+            backend == AnimaXBackend::kVulkan ? context_vk.GetGPUContext()
                                               : nullptr;
         if (vk_context) {
-          auto vk_surface = std::make_unique<AnimaXSurfaceAndroidVk>(
-              std::move(surface_texture), std::move(android_native_window),
-              desc);
-          if (vk_surface->Valid()) {
-            animax_surface = std::move(vk_surface);
-            break;
-          }
-          ANIMAX_LOGE("Vulkan surface invalid, falling back to GL backend");
-
-          // The Vulkan branch already moved surface_texture and
-          // android_native_window into the (now invalid) vk_surface, so we
-          // must recreate them before falling back to GL to avoid using
-          // moved-from objects.
-          if (surface_drawable.GetType() ==
-              AnimaXSurfaceDrawableAndroid::Type::kTextureView) {
-            if (surface_drawable.IsTextureFirstFrameAware()) {
-              surface_texture = std::make_unique<
-                  lynx::animax::FirstFrameAwareSurfaceTextureAndroid>(
-                  env, surface_drawable.GetSurfaceTexture().Get());
-            } else {
-              surface_texture =
-                  std::make_unique<lynx::animax::SurfaceTextureAndroid>(
-                      env, surface_drawable.GetSurfaceTexture().Get());
-            }
-          }
-
-          android_native_window = AndroidNativeWindow(
-              surface_drawable.GetSurface().Get(), width, height);
-          if (!android_native_window) {
-            ANIMAX_LOGE("native_window is null");
-            return nullptr;
-          }
-        } else if (backend == AnimaXBackend::kVulkan) {
+          // A window whose swapchain cannot be created now stays an invalid
+          // Vulkan surface. It reports the failure instead of switching this
+          // GPU thread to GL; a later surface retries Vulkan.
+          animax_surface = std::make_unique<AnimaXSurfaceAndroidVk>(
+              surface_drawable, std::move(android_native_window), desc);
+          break;
+        }
+        if (backend == AnimaXBackend::kVulkan &&
+            !context_vk.NeverEstablished()) {
+          // Vulkan was established on this GPU thread and its context is
+          // unavailable. Keep the Vulkan intent and wait for a retry instead
+          // of mixing GL into a Vulkan thread.
+          ANIMAX_LOGE("Vulkan context unavailable, waiting for a retry");
+          return nullptr;
+        }
+        if (backend == AnimaXBackend::kVulkan) {
           ANIMAX_LOGE(
               "Failed to create Vulkan context, falling back to GL backend");
         }
@@ -423,7 +409,7 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
         // EGLContext within the AnimaX_GPU thread.
         AnimaXEGLContext::Instance().MakeCurrent();
         animax_surface.reset(
-            new AnimaXSurfaceAndroidGL{std::move(surface_texture),
+            new AnimaXSurfaceAndroidGL{MakeSurfaceTexture(surface_drawable),
                                        std::move(android_native_window), desc});
       }
       break;
