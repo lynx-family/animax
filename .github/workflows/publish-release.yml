@@ -16,6 +16,11 @@ on:
         description: 'specific commit SHA to build'
         required: false
         type: string
+      ios_snapshot_only:
+        description: 'Publish iOS assets under a new snapshot tag only; skip Android and CocoaPods trunk'
+        required: false
+        default: false
+        type: boolean
       publish_maven:
         description: 'publish Android Maven artifacts on manual runs'
         required: false
@@ -75,6 +80,23 @@ jobs:
             echo "RELEASE_MODE=$release_mode" >> $GITHUB_OUTPUT
           else
             echo "Version is invalid"
+            exit 1
+          fi
+      - name: Require an unused iOS snapshot version
+        if: ${{ inputs.ios_snapshot_only }}
+        shell: bash
+        env:
+          TAG: ${{ steps.get_version.outputs.TAG }}
+        run: |
+          ref=$(git ls-remote --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/$TAG")
+          if [[ -n "$ref" ]]; then
+            echo "::error::Tag $TAG already exists. Use a new snapshot tag."
+            exit 1
+          fi
+          status=$(curl -sSL --retry 2 --max-time 20 -o /dev/null -w '%{http_code}' \
+            "https://trunk.cocoapods.org/api/v1/pods/AnimaX/specs/${TAG#v}")
+          if [[ "$status" != 404 ]]; then
+            echo "::error::Cannot confirm AnimaX ${TAG#v} is unpublished (trunk HTTP $status)."
             exit 1
           fi
 
@@ -146,7 +168,7 @@ jobs:
   android-sdk-snapshot-release:
     runs-on: lynx-ubuntu-22.04-large
     needs: get-version
-    if: ${{ needs.get-version.outputs.release_mode == 'snapshot' }}
+    if: ${{ needs.get-version.outputs.release_mode == 'snapshot' && !inputs.ios_snapshot_only }}
     timeout-minutes: 60
     steps:
       - name: Download Source
@@ -200,6 +222,8 @@ jobs:
     timeout-minutes: 60
     runs-on: macos-15
     needs: get-version
+    outputs:
+      commit_id: ${{ steps.checkout_commit.outputs.commit_id }}
     steps:
       - name: Download Source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -262,6 +286,15 @@ jobs:
             cp "$asset" "github-release-assets/$(basename "$asset")"
           done < <(find release-assets -type f | sort)
           find github-release-assets -type f | sort
+      - name: Create iOS snapshot tag at the packaged commit
+        if: ${{ inputs.ios_snapshot_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.get-version.outputs.tag }}
+          SHA: ${{ needs.ios-sdk-publish.outputs.commit_id }}
+        run: |
+          # Create (never update) the ref so a tag taken during the build cannot be reused.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" --silent
       - name: Upload GitHub release assets
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
         with:
@@ -270,15 +303,16 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           artifacts: '${{ github.workspace }}/github-release-assets/*'
           artifactErrorsFailBuild: true
-          allowUpdates: true
-          removeArtifacts: true
+          allowUpdates: ${{ !inputs.ios_snapshot_only }}
+          removeArtifacts: ${{ !inputs.ios_snapshot_only }}
+          prerelease: ${{ inputs.ios_snapshot_only == true }}
           omitBodyDuringUpdate: true
           omitNameDuringUpdate: true
           omitDraftDuringUpdate: true
           omitPrereleaseDuringUpdate: true
 
   publish-cocoapods:
-    if: ${{ github.event_name == 'release' || github.event.inputs.publish_cocoapods == 'true' }}
+    if: ${{ github.event_name == 'release' || (github.event.inputs.publish_cocoapods == 'true' && !inputs.ios_snapshot_only) }}
     runs-on: macos-15
     needs:
       - get-version
