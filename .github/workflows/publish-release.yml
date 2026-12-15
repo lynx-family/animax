@@ -305,7 +305,7 @@ jobs:
           artifactErrorsFailBuild: true
           allowUpdates: ${{ !inputs.ios_snapshot_only }}
           removeArtifacts: ${{ !inputs.ios_snapshot_only }}
-          prerelease: ${{ inputs.ios_snapshot_only == true }}
+          prerelease: ${{ inputs.ios_snapshot_only || (needs.get-version.outputs.release_mode == 'snapshot' && !inputs.publish_maven && !inputs.publish_cocoapods) }}
           omitBodyDuringUpdate: true
           omitNameDuringUpdate: true
           omitDraftDuringUpdate: true
