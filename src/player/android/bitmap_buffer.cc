@@ -75,8 +75,9 @@ bool BitmapBuffer::CopyToHardwareBuffer(uint8_t *src, int32_t height,
   JNIEnv *env = base::android::AttachCurrentThread();
   auto hardware_buffer_obj = GetHardwareBuffer();
   if (hardware_buffer_obj.IsNull()) {
-    SetState(BufferState::kNotReady);
-    return false;
+    // The buffer only holds an ARGB_8888 bitmap, or it has been released and
+    // CopyToBitmap fails as well.
+    return CopyToBitmap(src, height, width);
   }
 
   AHardwareBuffer *hardware_buffer =
