@@ -54,7 +54,8 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   // Only the optional native preload adapter uses this during UI-thread association.
   long getNativePtrForPreload() {
     UIThreadUtils.assertOnUiThread();
-    return mPtr;
+    long ptr = mPtr;
+    return ptr == 0 ? 0 : nativeGetPreloadPlayerPtr(ptr);
   }
 
   private volatile long mPtr;
@@ -268,7 +269,7 @@ public class AnimaXPlayer implements IAnimaXPlayer {
     }
     updateSurfaceProperties(surfaceDrawable);
     mAbility.getMonitorDelegate().setSurfaceDrawable(surfaceDrawable);
-    nativeUpdateAnimaXSurface(mPtr, surfaceDrawable);
+    nativeUpdateAnimaXSurface(mPtr, surfaceDrawable, mSkipRedundantMakeCurrent);
   }
 
   @Override
@@ -874,7 +875,8 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   private native void nativeCreateAnimaXSurface(
       long player, AnimaXSurfaceDrawable surfaceDrawable, boolean skipRedundantMakeCurrent);
 
-  private native void nativeUpdateAnimaXSurface(long player, AnimaXSurfaceDrawable surfaceDrawable);
+  private native void nativeUpdateAnimaXSurface(
+      long player, AnimaXSurfaceDrawable surfaceDrawable, boolean skipRedundantMakeCurrent);
 
   private native void nativeSetAutoPlay(long player, boolean enable);
 
@@ -937,6 +939,8 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   private static native void nativeDestroy(long player);
 
   private static native void nativeDeletePtr(long player);
+
+  private static native long nativeGetPreloadPlayerPtr(long player);
 
   private native void nativeReload(long player);
 

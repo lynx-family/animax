@@ -65,6 +65,9 @@ public class AnimaXView
 
   private boolean mSelfIsDestroyed = false;
   private AnimaXSurfaceDrawable mSurfaceDrawable;
+  private int mAvailableWidth;
+  private int mAvailableHeight;
+  private final Runnable mRetryAvailableWindow = this::retryAvailableWindow;
 
   private boolean mIgnoreAttachStatus = false;
 
@@ -309,7 +312,7 @@ public class AnimaXView
     }
 
     updateSurfaceTexture();
-    onSurfaceChanged(width, height);
+    onSurfaceChanged(width, height, true);
   }
 
   @Override
@@ -322,7 +325,7 @@ public class AnimaXView
       return;
     }
 
-    onSurfaceChanged(width, height);
+    onSurfaceChanged(width, height, false);
   }
 
   private void setNeedAlphaWorkaround(boolean needAlphaWorkaround) {
@@ -350,7 +353,7 @@ public class AnimaXView
     return super.onTouchEvent(event);
   }
 
-  private void onSurfaceChanged(int width, int height) {
+  private void onSurfaceChanged(int width, int height, boolean available) {
     mPlayer.updateVisibilityState(width > 0 && height > 0, VisibilityState.SIZE);
 
     if (width <= 0 || height <= 0) {
@@ -361,13 +364,32 @@ public class AnimaXView
     if (mSurfaceDrawable == null) {
       mSurfaceDrawable = AnimaXSurfaceDrawable.createFromFirstFrameAwareSurfaceTexture(
           mSurfaceTexture, width, height);
+      mSurfaceDrawable.beginWindowRequest();
       mPlayer.createAnimaXSurface(mSurfaceDrawable);
       return;
     }
 
     if (mSurfaceDrawable.updateSize(width, height)) {
-      mPlayer.updateAnimaXSurface(mSurfaceDrawable);
+      updateWindow();
+    } else if (available) {
+      mAvailableWidth = width;
+      mAvailableHeight = height;
+      if (mSurfaceDrawable.shouldRetryOnAvailable(mRetryAvailableWindow)) {
+        retryAvailableWindow();
+      }
     }
+  }
+
+  private void retryAvailableWindow() {
+    if (!mSelfIsDestroyed) {
+      mSurfaceDrawable.setSize(mAvailableWidth, mAvailableHeight);
+      updateWindow();
+    }
+  }
+
+  private void updateWindow() {
+    mSurfaceDrawable.beginWindowRequest();
+    mPlayer.updateAnimaXSurface(mSurfaceDrawable);
   }
 
   @Override
