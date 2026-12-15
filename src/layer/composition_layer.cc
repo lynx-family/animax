@@ -7,6 +7,7 @@
 #include <optional>
 #include <unordered_map>
 
+#include "src/layer/alpha_video_layer.h"
 #include "src/layer/layer_factory.h"
 #include "src/layer/text_layer.h"
 
@@ -89,6 +90,31 @@ void CompositionLayer::Init() {
   if (time_remapping_animation_) {
     time_remapping_animation_->AddUpdateListener(this);
   }
+}
+
+void CompositionLayer::CollectIndependentVideoLayers(
+    std::vector<AlphaVideoLayer*>& videos) {
+  auto collect = [&videos](const auto& layers) {
+    for (const auto& layer : layers) {
+      switch (layer->GetLayerModel().GetLayerType()) {
+        case LayerType::kPreComp:
+          static_cast<CompositionLayer*>(layer.get())
+              ->CollectIndependentVideoLayers(videos);
+          break;
+        case LayerType::kAlphaVideo: {
+          auto* video = static_cast<AlphaVideoLayer*>(layer.get());
+          if (video->IsIndependentVideo()) {
+            videos.push_back(video);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  };
+  collect(layers_);
+  collect(matte_target_layers_);
 }
 
 inline std::unique_ptr<Matrix> CompositionLayer::GetCameraMatrix(

@@ -297,6 +297,10 @@ class ANIMAX_EXPORT AnimaXPlayer
    * @param end_frame Frame index to end playback.
    */
   void PlaySegment(double start_frame, double end_frame);
+
+  // Select one independently clocked Alpha Video asset. Playing starts from
+  // frame zero and freezes the previous asset. Pausing holds its last image.
+  void SetVideoLayerPlayback(std::string asset_id, bool playing);
   /**
    * Get the current width of the animation surface.
    * @return Width in pixels.

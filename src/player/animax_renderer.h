@@ -8,6 +8,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include "base/include/lynx_actor.h"
 #include "include/base/visibility_state.h"
@@ -18,6 +19,7 @@
 #include "src/base/monitor/metrics_data_source.h"
 #include "src/base/monitor/timestamp_recorder.h"
 #include "src/model/rect_model.h"
+#include "src/player/independent_video_clock.h"
 #include "src/property/property_updater.h"
 
 namespace lynx {
@@ -37,6 +39,7 @@ struct LayerQueryResult;
 class AnimaXMetricsManager;
 class Canvas;
 class AnimaXPropertyUpdater;
+class AlphaVideoLayer;
 class AudioController;
 
 class AnimaXRenderer : public MetricsDataSource {
@@ -72,6 +75,7 @@ class AnimaXRenderer : public MetricsDataSource {
       double duration_ms, LayerPropertyAnimationCallback completion);
   void CancelLayerPropertyAnimation();
   void SetLayerPropertyAnimationVisibility(VisibilityState state, bool visible);
+  void SetVideoLayerPlayback(const std::string& asset_id, bool playing);
   void SetInBackground(bool is_in_background);
 
   // Tap event handler
@@ -143,6 +147,13 @@ class AnimaXRenderer : public MetricsDataSource {
   void ResizeCanvas(Canvas& canvas);
   void NotifyFirstFrameIfNeeded();
 
+  void ResetIndependentVideos();
+  void BindIndependentVideos();
+  void StartVideoClock();
+  void StopVideoClock();
+  void RequestVideoFrame();
+  void OnVideoVSync(uint64_t generation, int64_t timestamp_ns);
+
   void StartAnimationIfNeeded();
   void StartAnimation();
 
@@ -193,6 +204,16 @@ class AnimaXRenderer : public MetricsDataSource {
   std::unique_ptr<LayerPropertyAnimation> layer_animation_;
   std::unique_ptr<AnimaXPropertyUpdater> property_updater_;
   PeriodicalTimestampRecorder gpu_thread_recorder_;
+
+  // All fields below are owned by the render actor. Repeated layers referencing
+  // one video asset share its decoder and last composited frame.
+  std::unordered_map<std::string, AlphaVideoLayer*> independent_videos_;
+  std::string selected_video_;
+  AlphaVideoLayer* playing_video_ = nullptr;
+  uint64_t video_generation_ = 0;
+  uint64_t pending_video_vsync_ = 0;
+  IndependentVideoClock video_clock_;
+  int32_t requested_video_frame_ = -1;
 
   // audio
   std::vector<std::weak_ptr<AudioController>> audio_controllers_;

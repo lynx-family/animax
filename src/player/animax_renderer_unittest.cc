@@ -50,6 +50,33 @@ class MockAnimaXValueCallback : public AnimaXValueCallback {
   }
 };
 
+TEST(IndependentVideoClockTest, WaitsForActualFirstFrameOnReplay) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(clock.Target(0, 24, 99), 0);
+  EXPECT_FALSE(clock.Finished(0, 24, 99, 0, 99));
+  EXPECT_EQ(clock.Target(500000000, 24, 99), 0);
+  EXPECT_FALSE(clock.Finished(500000000, 24, 99, 0, 0));
+  EXPECT_EQ(clock.Target(550000000, 24, 99), 1);
+}
+
+TEST(IndependentVideoClockTest, UsesMediaRateAndWaitsForLastValidTexture) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(clock.Target(0, 48, 96), 0);
+  EXPECT_FALSE(clock.Finished(0, 48, 96, 0, 0));
+  EXPECT_EQ(clock.Target(1000000000, 48, 96), 48);
+  EXPECT_EQ(clock.Target(2100000000, 48, 96), 96);
+  EXPECT_FALSE(clock.Finished(2100000000, 48, 96, 96, 95));
+  EXPECT_TRUE(clock.Finished(2150000000, 48, 96, 96, 96));
+}
+
+TEST(IndependentVideoClockTest, UnavailableFrameDoesNotTickForever) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(clock.Target(0, 24, 95), 0);
+  EXPECT_FALSE(clock.Finished(0, 24, 95, 0, -1));
+  EXPECT_EQ(clock.Target(2100000000, 24, 95), 0);
+  EXPECT_TRUE(clock.Finished(2100000000, 24, 95, 0, -1));
+}
+
 class MockAnimaXSurface : public AnimaXSurface {
  public:
   MockAnimaXSurface(int32_t width, int32_t height, bool valid = true)

@@ -774,6 +774,13 @@ void AnimaXPlayer::PlaySegment(double start_frame, double end_frame) {
   });
 }
 
+void AnimaXPlayer::SetVideoLayerPlayback(std::string asset_id, bool playing) {
+  renderer_actor_->ActAsync(
+      [asset_id = std::move(asset_id), playing](auto& renderer) {
+        renderer->SetVideoLayerPlayback(asset_id, playing);
+      });
+}
+
 double AnimaXPlayer::GetWidth() {
   return renderer_actor_->ActSync(
       [](auto& renderer) { return renderer->GetWidth(); });

@@ -22,6 +22,7 @@
 #include "src/base/thread/thread_assert.h"
 #include "src/base/util/event_warning_checker.h"
 #include "src/base/util/memory_calculator.h"
+#include "src/layer/alpha_video_layer.h"
 #include "src/layer/composition_layer.h"
 #include "src/parser/layer_parser.h"
 #include "src/player/animax_ability.h"
@@ -30,6 +31,7 @@
 #include "src/player/animax_player_context.h"
 #include "src/player/composition_binding_state.h"
 #include "src/player/layer_query.h"
+#include "src/player/vsync_dispatcher.h"
 #include "src/property/animax_property_updater.h"
 #include "src/render/matrix.h"
 #include "src/render/real_context.h"
@@ -179,6 +181,7 @@ void AnimaXRenderer::UpdateSurfaceInternal(
     } else {
       OnRerender();
     }
+    StartVideoClock();
   }
 }
 
@@ -261,6 +264,9 @@ void AnimaXRenderer::UpdateSurface(SurfaceUpdateFactory update_factory) {
 void AnimaXRenderer::UpdateComposition(
     int32_t src_index, std::shared_ptr<CompositionModel> model) {
   auto completion = TakeLayerPropertyAnimationCallback();
+  if (model_) {
+    ResetIndependentVideos();
+  }
   audio_controllers_.clear();
   layer_.reset();
   layer_model_.reset();
@@ -348,6 +354,9 @@ void AnimaXRenderer::SubmitComposition(
   latest_progress_ = 0;
   has_pending_layer_frame_ = false;
   // Layer teardown may release platform media and must stay outside all locks.
+  if (old_model) {
+    ResetIndependentVideos();
+  }
   OnPause();
   audio_controllers_.clear();
   old_layer.reset();
@@ -441,6 +450,8 @@ void AnimaXRenderer::StartAnimation() {
   layer_->SetPlayerContext(weak_context_);
   layer_->Init();
   installed_model_initialized_ = true;
+  BindIndependentVideos();
+  StartVideoClock();
 
   auto controller_actor = weak_controller_actor_.lock();
   if (!controller_actor) {
@@ -473,9 +484,129 @@ bool AnimaXRenderer::CanRenderLayerAnimation() const {
          CanRender();
 }
 
+void AnimaXRenderer::ResetIndependentVideos() {
+  StopVideoClock();
+  independent_videos_.clear();
+  selected_video_.clear();
+}
+
+void AnimaXRenderer::BindIndependentVideos() {
+  if (model_->GetVideos().empty()) {
+    return;
+  }
+  std::vector<AlphaVideoLayer*> videos;
+  layer_->CollectIndependentVideoLayers(videos);
+  for (auto* video : videos) {
+    auto entry = independent_videos_.emplace(video->GetVideoAssetId(), video);
+    video->SetPlaybackSource(entry.first->second);
+  }
+}
+
+void AnimaXRenderer::SetVideoLayerPlayback(const std::string& asset_id,
+                                           bool playing) {
+  if (asset_id.empty() || is_destroyed_) {
+    return;
+  }
+  if (!playing && selected_video_ != asset_id) {
+    return;
+  }
+  if (playing && layer_ && !independent_videos_.count(asset_id)) {
+    return;
+  }
+  StopVideoClock();
+  selected_video_ = playing ? asset_id : std::string();
+  StartVideoClock();
+  if (!playing_video_) {
+    DrawPendingLayerState();
+  }
+}
+
+void AnimaXRenderer::StartVideoClock() {
+  if (playing_video_ || selected_video_.empty() || !CanRenderLayerAnimation()) {
+    return;
+  }
+  auto it = independent_videos_.find(selected_video_);
+  if (it == independent_videos_.end() || it->second->GetVideoFrameRate() <= 0 ||
+      it->second->GetVideoFrameCount() <= 0) {
+    return;
+  }
+  playing_video_ = it->second;
+  requested_video_frame_ = -1;
+  video_clock_ = {};
+  RequestVideoFrame();
+}
+
+void AnimaXRenderer::StopVideoClock() {
+  ++video_generation_;
+  if (pending_video_vsync_) {
+    VSyncDispatcher::Instance().Cancel(pending_video_vsync_);
+    pending_video_vsync_ = 0;
+  }
+  if (playing_video_) {
+    playing_video_->PauseIndependentVideo();
+    playing_video_ = nullptr;
+  }
+}
+
+void AnimaXRenderer::RequestVideoFrame() {
+  auto context = weak_context_.lock();
+  if (!context || !playing_video_ || pending_video_vsync_) {
+    return;
+  }
+  pending_video_vsync_ = VSyncDispatcher::Instance().SubscribeOnce(
+      [weak_renderer = context->weak_renderer_actor,
+       generation = video_generation_](int64_t timestamp_ns) {
+        if (auto actor = weak_renderer.lock()) {
+          actor->Act([generation, timestamp_ns](auto& renderer) {
+            renderer->OnVideoVSync(generation, timestamp_ns);
+          });
+        }
+      });
+}
+
+void AnimaXRenderer::OnVideoVSync(uint64_t generation, int64_t timestamp_ns) {
+  if (generation != video_generation_ || !playing_video_) {
+    return;
+  }
+  pending_video_vsync_ = 0;
+  if (!CanRenderLayerAnimation()) {
+    StopVideoClock();
+    return;
+  }
+  auto* video = playing_video_;
+  const double fps = video->GetVideoFrameRate();
+  const int32_t last_frame = video->GetVideoFrameCount() - 1;
+  if (!std::isfinite(fps) || fps <= 0 || last_frame < 0) {
+    StopVideoClock();
+    selected_video_.clear();
+    DrawPendingLayerState();
+    return;
+  }
+  const int32_t frame = video_clock_.Target(timestamp_ns, fps, last_frame);
+  if (requested_video_frame_ != frame ||
+      video->GetLastPresentedVideoFrame() != frame) {
+    video->SetIndependentVideoFrame(frame);
+    requested_video_frame_ = frame;
+    has_pending_layer_frame_ = true;
+  }
+  // An active property animation draws the pending video and progress together.
+  // The video clock owns retries while it is running.
+  DrawPendingLayerState(1);
+  if (generation != video_generation_ || !playing_video_) {
+    return;
+  }
+  if (video_clock_.Finished(timestamp_ns, fps, last_frame, frame,
+                            video->GetLastPresentedVideoFrame())) {
+    StopVideoClock();
+    selected_video_.clear();
+    return;
+  }
+  RequestVideoFrame();
+}
+
 void AnimaXRenderer::Render(double progress) {
   latest_progress_ = progress;
-  if (layer_animation_) {
+  if (layer_animation_ || playing_video_) {
     has_pending_layer_frame_ = true;
   } else if (DrawFrame(progress, std::nullopt)) {
     has_pending_layer_frame_ = false;
@@ -776,8 +907,10 @@ void AnimaXRenderer::SetLayerPropertyAnimationVisibility(VisibilityState state,
   if (visible) {
     layer_animation_hidden_flags_ &= ~flag;
     DrawPendingLayerState();
+    StartVideoClock();
   } else {
     layer_animation_hidden_flags_ |= flag;
+    StopVideoClock();
     InterruptLayerPropertyAnimation();
   }
 }
@@ -785,9 +918,11 @@ void AnimaXRenderer::SetLayerPropertyAnimationVisibility(VisibilityState state,
 void AnimaXRenderer::SetInBackground(bool is_in_background) {
   is_in_background_.store(is_in_background);
   if (is_in_background) {
+    StopVideoClock();
     InterruptLayerPropertyAnimation();
   } else {
     DrawPendingLayerState();
+    StartVideoClock();
   }
 }
 
@@ -885,6 +1020,7 @@ void AnimaXRenderer::EnsureSubscribeValidOrWarn() {
 
 void AnimaXRenderer::Destroy() {
   ANIMAX_LOGI("AnimaXRenderer Destroy");
+  ResetIndependentVideos();
   surface_ = nullptr;
   if (installation_id_ != 0) {
     OnPause();
@@ -908,9 +1044,11 @@ void AnimaXRenderer::MarkPlatformSurfaceAsInvalid(bool is_invalid) {
     StartAnimationIfNeeded();
   }
   if (is_invalid) {
+    StopVideoClock();
     InterruptLayerPropertyAnimation();
   } else {
     DrawPendingLayerState();
+    StartVideoClock();
   }
 }
 
@@ -951,6 +1089,8 @@ void AnimaXRenderer::ResizeCanvas(Canvas& canvas) {
     UpdateEstimatedMemoryUsage();
     memory_usage_dirty_ = false;
   }
+
+  canvas.SetCompositionScale(std::min(scale_factor_x, scale_factor_y));
 
   // Default to center alignment
   float dx = (width_ - scale_factor_x * model_width_) / 2.f;
