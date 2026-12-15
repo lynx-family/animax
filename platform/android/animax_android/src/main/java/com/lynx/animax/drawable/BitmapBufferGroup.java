@@ -7,6 +7,7 @@ package com.lynx.animax.drawable;
 import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import com.lynx.animax.base.CalledByNative;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -36,6 +37,9 @@ public class BitmapBufferGroup {
   @NonNull private final WeakReference<View> mAttachedView;
 
   private final boolean mEnableSoftwareRendering;
+
+  // Buffers created after this is set hold ARGB_8888 bitmaps instead of hardware bitmaps.
+  private boolean mHardwareBufferDisabled = false;
 
   public BitmapBufferGroup(@NonNull View attachedView, boolean enableSoftwareRendering) {
     this(attachedView, enableSoftwareRendering, 3);
@@ -161,6 +165,15 @@ public class BitmapBufferGroup {
   }
 
   /**
+   * Makes buffers created from now on hold ARGB_8888 bitmaps instead of hardware bitmaps. Existing
+   * buffers are kept until the next {@link #setBufferSize(int, int)}.
+   */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void disableHardwareBuffer() {
+    mHardwareBufferDisabled = true;
+  }
+
+  /**
    * Set buffer dimensions
    */
   public void setBufferSize(int width, int height) {
@@ -177,7 +190,9 @@ public class BitmapBufferGroup {
       return;
     }
     for (int i = 0; i < mMaxCapacity; ++i) {
-      mBackBitmapBufferQueue.offer(BitmapBuffer.create(width, height, mEnableSoftwareRendering));
+      mBackBitmapBufferQueue.offer(mHardwareBufferDisabled
+              ? BitmapBuffer.createWithoutHardwareBuffer(width, height)
+              : BitmapBuffer.create(width, height, mEnableSoftwareRendering));
     }
   }
 
