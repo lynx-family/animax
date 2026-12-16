@@ -134,6 +134,10 @@ std::shared_ptr<lynx::animax::AnimaXPlayer> GetAnimaXPlayerSharedPtr(
 std::unique_ptr<lynx::animax::AnimaXSurface> ResizeAnimaXSurface(
     std::unique_ptr<lynx::animax::AnimaXSurface> old_surface,
     lynx::animax::AnimaXSurfaceDrawableAndroid surface_drawable) {
+  if (!old_surface) {
+    return lynx::animax::AnimaXSurfaceAndroid::Make(
+        std::move(surface_drawable));
+  }
   const auto desc =
       lynx::animax::AnimaXSurfaceAndroid::SurfaceDrawableDescription{
           .width = surface_drawable.GetWidth(),
