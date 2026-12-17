@@ -78,6 +78,14 @@ public class BitmapBuffer {
     return new BitmapBuffer(bitmap, hardwareBuffer);
   }
 
+  /**
+   * Creates a buffer that only holds an ARGB_8888 bitmap, without a {@link HardwareBuffer}.
+   */
+  @NonNull
+  static BitmapBuffer createWithoutHardwareBuffer(int width, int height) {
+    return new BitmapBuffer(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888), null);
+  }
+
   @Nullable
   @CalledByNative
   public Bitmap getBitmap() {
