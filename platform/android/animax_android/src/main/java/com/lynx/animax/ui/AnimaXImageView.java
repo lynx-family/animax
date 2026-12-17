@@ -9,6 +9,7 @@ import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.view.Choreographer;
 import android.view.MotionEvent;
@@ -331,8 +332,21 @@ public class AnimaXImageView extends View implements IAnimaXView, IAnimaXPlayerD
       return;
     }
     int saveCount = canvas.save();
-    canvas.drawBitmap(bitmap, 0, 0, mPaint);
-    canvas.restoreToCount(saveCount);
+    try {
+      canvas.drawBitmap(bitmap, 0, 0, mPaint);
+    } catch (IllegalStateException e) {
+      // Some ROMs hook drawBitmap and read the pixels of the bitmap, which throws for hardware
+      // bitmaps. Switch to ARGB_8888 bitmaps instead of crashing.
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+          || bitmap.getConfig() != Bitmap.Config.HARDWARE) {
+        throw e;
+      }
+      AnimaXLog.e(TAG, "Failed to draw hardware bitmap, use ARGB_8888 bitmaps: " + e.getMessage());
+      disableHardwareBitmap();
+      return;
+    } finally {
+      canvas.restoreToCount(saveCount);
+    }
     // Step 4: Assert that on the next Vsync, the previous bitmap has been consumed and ready to
     // recycle.
     Choreographer.getInstance().postFrameCallback(frameTimeNanos -> {
@@ -345,5 +359,18 @@ public class AnimaXImageView extends View implements IAnimaXView, IAnimaXPlayerD
         invalidate();
       }
     });
+  }
+
+  private void disableHardwareBitmap() {
+    if (mRenderBitmapBuffer != null) {
+      mRenderBitmapBuffer.release();
+      mRenderBitmapBuffer = null;
+    }
+    mBufferGroup.disableHardwareBuffer();
+    if (mSurfaceDrawable != null) {
+      // Recreate the buffers at the same size and render the current frame into them again.
+      mSurfaceDrawable.rebuildBufferGroup();
+      mPlayer.updateAnimaXSurface(mSurfaceDrawable);
+    }
   }
 }
