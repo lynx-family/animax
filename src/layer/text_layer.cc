@@ -221,6 +221,17 @@ void TextLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
   }
 }
 
+void TextLayer::GetRenderBounds(RectF& out_bounds, Matrix& parent_matrix,
+                                bool apply_parent) {
+  CheckFontAsset();
+  BaseLayer::GetBounds(out_bounds, parent_matrix, apply_parent);
+  auto& bounds = composition_.GetBounds();
+  out_bounds.Set(0, 0, bounds.GetWidth(), bounds.GetHeight());
+  if (text_content_ && text_content_->GetRenderBounds(out_bounds)) {
+    bounds_matrix_->MapRect(out_bounds);
+  }
+}
+
 inline KeyframeAnimation* TextLayer::GetAnimationFromAnimatorProperty(
     const TextLayerAnimations::AnimatorProperty& animator,
     LayerPropertyType type) {

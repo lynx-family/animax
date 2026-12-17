@@ -40,6 +40,8 @@ class CompositionLayer : public BaseLayer {
 
   void GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                  bool apply_parent) override;
+  void GetRenderBounds(RectF& out_bounds, Matrix& parent_matrix,
+                       bool apply_parent) override;
 
   void ResolveChildKeyPath(const AnimaXKeyPath& path, int32_t depth,
                            ResolvedKeyPathElements& match_elements,

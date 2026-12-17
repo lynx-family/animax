@@ -44,6 +44,10 @@ class BaseLayer : public Content,
             int32_t parent_alpha) override;
   void GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                  bool apply_parent) override;
+  virtual void GetRenderBounds(RectF& out_bounds, Matrix& parent_matrix,
+                               bool apply_parent) {
+    GetBounds(out_bounds, parent_matrix, apply_parent);
+  }
 
   const std::string& GetName() override { return layer_model_.GetName(); }
 

@@ -40,6 +40,8 @@ class TextLayer : public BaseLayer {
   void DrawLayer(Canvas& canvas, Matrix& matrix, int32_t alpha) override;
   void GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                  bool apply_parent) override;
+  void GetRenderBounds(RectF& out_bounds, Matrix& parent_matrix,
+                       bool apply_parent) override;
 
   KeyframeAnimation* GetAnimationForProperty(LayerPropertyType type) override;
 

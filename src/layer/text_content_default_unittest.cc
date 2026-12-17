@@ -237,4 +237,11 @@ TEST(TextContentDefaultTest, DrawCallsCanvasDrawText) {
   EXPECT_FLOAT_EQ(0.f, rect.GetLeft());
   EXPECT_GT(rect.GetWidth(), 0.f);
   EXPECT_NEAR(1.2f, rect.GetHeight(), 0.001f);
+
+  RectF render_bounds;
+  ASSERT_TRUE(text_content.GetRenderBounds(render_bounds));
+  EXPECT_FLOAT_EQ(rect.GetLeft(), render_bounds.GetLeft());
+  EXPECT_FLOAT_EQ(rect.GetTop(), render_bounds.GetTop());
+  EXPECT_FLOAT_EQ(rect.GetRight(), render_bounds.GetRight());
+  EXPECT_FLOAT_EQ(rect.GetBottom(), render_bounds.GetBottom());
 }

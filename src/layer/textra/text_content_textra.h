@@ -27,8 +27,12 @@ class TextContentTextra : public TextContent {
 
   void Draw(Canvas& canvas, int32_t alpha) override;
   bool GetRect(RectF& out_rect) override;
+  bool GetRenderBounds(RectF& out_rect) override;
 
  private:
+  bool GetRectInternal(RectF& out_rect, bool include_glyphs);
+  bool GetGlyphBounds(const DocumentData& doc, const RectF& layout_bounds,
+                      RectF& out_bounds) const;
   void UpdateLayoutIfNeeded(int32_t alpha);
   float GetBoxBaselineOffset() const;
   void ConfigurePlatformPainter(const TextContentDataSource& data_source,
