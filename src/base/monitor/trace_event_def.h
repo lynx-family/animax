@@ -23,6 +23,7 @@ inline constexpr const char* const kInterpolateFrame = "InterpolateFrame";
 inline constexpr const char* const kDrawFrame = "DrawFrame";
 inline constexpr const char* const kFlushFrame = "FlushFrame";
 inline constexpr const char* const kSwapFrame = "SwapFrame";
+inline constexpr const char* const kAudioSync = "AudioSync";
 
 inline constexpr const char* const kRequestCompositionStart =
     "RequestCompositionStart";

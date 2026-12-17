@@ -11,6 +11,7 @@ object LottieFiles {
     val SimpleShapeSchema = UriUtil.fromLocalAsset(SimpleShape)
     val DynamicProperty = "sample/dp.json"
     val DynamicPropertySchema = UriUtil.fromLocalAsset(DynamicProperty)
+    const val ACCEPTANCE_DIR = "acceptance/"
 
     private const val DOWNLOAD_DIR = ""
 
@@ -18,7 +19,8 @@ object LottieFiles {
      * Scans the assets/download directory recursively for .json and .zip files.
      * Returns a sorted list of asset paths (relative to assets folder).
      * Exported animations use reverse natural ordering and are listed before
-     * bundled samples, which keep natural ordering.
+     * bundled samples, which keep natural ordering. Acceptance assets come
+     * last, so that a plain launch still opens the first sample.
      */
     fun getDownloadedAnimations(context: Context): List<String> {
         val animations = mutableListOf<String>()
@@ -26,7 +28,9 @@ object LottieFiles {
         val sortedAnimations = animations.sortedWith(AlphanumericComparator())
         val (exportAnimations, bundledAnimations) =
             sortedAnimations.partition { it.startsWith("export_output/") }
-        return exportAnimations.reversed() + bundledAnimations
+        val (acceptanceAnimations, sampleAnimations) =
+            bundledAnimations.partition { it.startsWith(ACCEPTANCE_DIR) }
+        return exportAnimations.reversed() + sampleAnimations + acceptanceAnimations
     }
 
     /**

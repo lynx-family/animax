@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		360B292A8923011EA126DFF8 /* libPods-AnimaXExample.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2071F91781515F3794D8915B /* libPods-AnimaXExample.a */; };
 		9F1A2B3D4E5FA6B7089CDEF0 /* export_output in Resources */ = {isa = PBXBuildFile; fileRef = 9F1A2B3D4E5FA6B7089CDEF1 /* export_output */; };
+		9F1A2B3D4E5FA6B7089CDF00 /* acceptance in Resources */ = {isa = PBXBuildFile; fileRef = 9F1A2B3D4E5FA6B7089CDF01 /* acceptance */; };
 		9F2884B12EE1C55E0048D5F2 /* KeyPathsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9F2884AE2EE1C55E0048D5F2 /* KeyPathsViewController.m */; };
 		9F5F68362F55C76600B928C6 /* dp.json in Resources */ = {isa = PBXBuildFile; fileRef = 9F5F68352F55C76600B928C6 /* dp.json */; };
 		9F5F68382F55C76600B928C7 /* simple_shape.json in Resources */ = {isa = PBXBuildFile; fileRef = 9F5F68372F55C76600B928C7 /* simple_shape.json */; };
@@ -36,6 +37,7 @@
 		2071F91781515F3794D8915B /* libPods-AnimaXExample.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-AnimaXExample.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		867BD44B1CFC5D8A99CB4659 /* Pods-AnimaXExample.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AnimaXExample.release.xcconfig"; path = "Target Support Files/Pods-AnimaXExample/Pods-AnimaXExample.release.xcconfig"; sourceTree = "<group>"; };
 		9F1A2B3D4E5FA6B7089CDEF1 /* export_output */ = {isa = PBXFileReference; lastKnownFileType = folder; name = export_output; path = Assets/export_output; sourceTree = "<group>"; };
+		9F1A2B3D4E5FA6B7089CDF01 /* acceptance */ = {isa = PBXFileReference; lastKnownFileType = folder; name = acceptance; path = Assets/acceptance; sourceTree = "<group>"; };
 		9F2884AD2EE1C55E0048D5F2 /* KeyPathsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KeyPathsViewController.h; sourceTree = "<group>"; };
 		9F2884AE2EE1C55E0048D5F2 /* KeyPathsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KeyPathsViewController.m; sourceTree = "<group>"; };
 		9F5F68352F55C76600B928C6 /* dp.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; name = dp.json; path = Assets/dp.json; sourceTree = "<group>"; };
@@ -137,6 +139,7 @@
 				9F5F68352F55C76600B928C6 /* dp.json */,
 				9F5F68372F55C76600B928C7 /* simple_shape.json */,
 				9F1A2B3D4E5FA6B7089CDEF1 /* export_output */,
+				9F1A2B3D4E5FA6B7089CDF01 /* acceptance */,
 				9FDE9D4C2D15BEC000763E5D /* AnimaXExample */,
 				9FDE9D4B2D15BEC000763E5D /* Products */,
 				AAB685425C953026528E4B1A /* Pods */,
@@ -234,6 +237,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9F1A2B3D4E5FA6B7089CDEF0 /* export_output in Resources */,
+				9F1A2B3D4E5FA6B7089CDF00 /* acceptance in Resources */,
 				9FDE9D5D2D15BEC100763E5D /* LaunchScreen.storyboard in Resources */,
 				9F5F68362F55C76600B928C6 /* dp.json in Resources */,
 				9F5F68382F55C76600B928C7 /* simple_shape.json in Resources */,
