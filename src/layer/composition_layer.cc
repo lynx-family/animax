@@ -206,6 +206,16 @@ void CompositionLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
   }
 }
 
+void CompositionLayer::GetRenderBounds(RectF& out_bounds, Matrix& parent_matrix,
+                                       bool apply_parent) {
+  BaseLayer::GetBounds(out_bounds, parent_matrix, apply_parent);
+  for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+    rect_.Set(0, 0, 0, 0);
+    (*it)->GetRenderBounds(rect_, *bounds_matrix_, true);
+    out_bounds.Union(rect_);
+  }
+}
+
 void CompositionLayer::UpdateAudio() {
   if (!visible_ || IsHidden()) {
     return;

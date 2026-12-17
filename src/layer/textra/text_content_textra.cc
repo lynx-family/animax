@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "skity/graphic/paint.hpp"
 #include "src/base/log/log.h"
 #include "src/layer/text_gradient_helper.h"
 #include "src/layer/textra/text_content_layout_context.h"
@@ -170,6 +171,14 @@ void TextContentTextra::Draw(Canvas& canvas, int32_t alpha) {
 }
 
 bool TextContentTextra::GetRect(RectF& out_rect) {
+  return GetRectInternal(out_rect, false);
+}
+
+bool TextContentTextra::GetRenderBounds(RectF& out_rect) {
+  return GetRectInternal(out_rect, true);
+}
+
+bool TextContentTextra::GetRectInternal(RectF& out_rect, bool include_glyphs) {
   if (!layout_context_ || !layout_context_->GetLayoutRegion()) {
     return false;
   }
@@ -222,6 +231,49 @@ bool TextContentTextra::GetRect(RectF& out_rect) {
   y -= document_data.GetBaselineShift();
 
   out_rect.Set(x, y, x + w, y + h);
+  if (include_glyphs) {
+    RectF glyph_bounds;
+    if (GetGlyphBounds(document_data, out_rect, glyph_bounds)) {
+      out_rect.Union(glyph_bounds);
+    }
+  }
+  return true;
+}
+
+bool TextContentTextra::GetGlyphBounds(const DocumentData& doc,
+                                       const RectF& layout_bounds,
+                                       RectF& out_bounds) const {
+  RectF glyphs;
+  if (!layout_context_->GetRawGlyphBounds(glyphs)) {
+    return false;
+  }
+  if (glyphs.IsEmpty()) {
+    out_bounds.Set(glyphs);
+    return true;
+  }
+  // Match Draw's origin. Point text is aligned in the full layout region.
+  float x = layout_bounds.GetLeft();
+  float y = layout_bounds.GetTop();
+  if (!layout_context_->IsBoxMode()) {
+    const float max_width = TEXTRA_LAYOUT_MAX_EXTENT;
+    const auto* pos = doc.GetBoxPosition();
+    x = 0.f;
+    if (pos && !pos->IsEmpty()) {
+      x = pos->GetX();
+      y += pos->GetY();
+    }
+    if (doc.GetJustification() == DocumentJustification::kRightAlign) {
+      x -= max_width;
+    } else if (doc.GetJustification() == DocumentJustification::kCenter) {
+      x -= max_width / 2;
+    }
+  }
+  // Include miter joins, which can extend beyond half the stroke width.
+  const auto ink = paint_->GetPaint().ComputeFastBounds(
+      skity::Rect::MakeLTRB(glyphs.GetLeft(), glyphs.GetTop(),
+                            glyphs.GetRight(), glyphs.GetBottom()));
+  out_bounds.Set(x + ink.Left(), y + ink.Top(), x + ink.Right(),
+                 y + ink.Bottom());
   return true;
 }
 

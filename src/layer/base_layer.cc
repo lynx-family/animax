@@ -354,7 +354,7 @@ void BaseLayer::IntersectBoundsWithMatte(RectF& rect, Matrix& matrix) {
   }
 
   matte_bounds_rect_.Set(0, 0, 0, 0);
-  matte_layer_->GetBounds(matte_bounds_rect_, matrix, true);
+  matte_layer_->GetRenderBounds(matte_bounds_rect_, matrix, true);
   bool intersect = rect.Intersect(matte_bounds_rect_);
   if (!intersect) {
     rect.Set(0, 0, 0, 0);

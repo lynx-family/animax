@@ -19,6 +19,7 @@
 #include "src/layer/text_layer_animations.h"
 #include "src/layer/textra/font_asset_manager_textra.h"
 #include "src/model/value/document_data.h"
+#include "src/parser/animatable/animatable_value_parser.h"
 #include "src/resource/asset/font_asset.h"
 #include "src/testing/font_test_data.h"
 
@@ -36,7 +37,12 @@ class FixedTextKeyframeAnimation : public TextKeyframeAnimation {
       : TextKeyframeAnimation(std::make_shared<KeyframeModelList>()),
         document_data_(document_data) {}
 
-  DocumentData& GetValue() override { return document_data_; }
+  DocumentData& GetValue() override {
+    ++reads;
+    return document_data_;
+  }
+
+  int reads = 0;
 
  private:
   DocumentData& document_data_;
@@ -105,6 +111,99 @@ class TextContentTextraStaticFontTest : public ::testing::Test {
 
   ThreadAssert::Type previous_thread_type_ = ThreadAssert::Type::kUnknown;
 };
+
+TEST_F(TextContentTextraStaticFontTest,
+       RenderBoundsIncludeGlyphsAndRefreshWithLayout) {
+  CompositionModel model(1.f);
+  model.Init(std::make_unique<RectF>(0, 0, kWidth, kHeight), 0, 30, 30, false);
+  rapidjson::Document data;
+  data.Parse(R"({"k":{"t":"ABC","f":"StaticTestFont","s":40,
+                      "lh":20,"j":0,"fc":[0,0,0]}})");
+  StaticTextRun run(TestFontVariant::kNarrow);
+  run.animations.text_keyframe =
+      AnimatableValueParser::ParseDocumentData(data, model)->CreateAnimation();
+  RectF bounds;
+  EXPECT_FALSE(run.content->GetRenderBounds(bounds));
+  const auto pixels = Draw(run);
+  RectF layout;
+  ASSERT_TRUE(run.content->GetRect(layout));
+  ASSERT_TRUE(run.content->GetRenderBounds(bounds));
+  EXPECT_GT(bounds.GetHeight(), layout.GetHeight());
+  // Draw() places the text origin at y = 100.
+  const auto visible = [](uint8_t value) { return value != 0; };
+  const auto first = std::find_if(pixels.begin(), pixels.end(), visible);
+  const auto last = std::find_if(pixels.rbegin(), pixels.rend(), visible);
+  ASSERT_NE(first, pixels.end());
+  const int top = (first - pixels.begin()) / (4 * kWidth);
+  const int bottom = kHeight - (last - pixels.rbegin()) / (4 * kWidth);
+  EXPECT_LE(std::floor(bounds.GetTop() + 100.f), top);
+  EXPECT_GE(std::ceil(bounds.GetBottom() + 100.f), bottom);
+  Draw(run);
+  RectF cached;
+  ASSERT_TRUE(run.content->GetRenderBounds(cached));
+  ExpectSameBounds(cached, bounds);
+  RectF unchanged;
+  ASSERT_TRUE(run.content->GetRect(unchanged));
+  ExpectSameBounds(unchanged, layout);
+
+  run.font_asset->SetRawData(MakeTestFontData(TestFontVariant::kWide));
+  RectF refreshed;
+  ASSERT_TRUE(run.content->GetRenderBounds(refreshed));
+  EXPECT_GT(refreshed.GetWidth(), bounds.GetWidth());
+}
+
+TEST_F(TextContentTextraStaticFontTest,
+       InterpolatedTextUsesTheSameLayoutForBothBounds) {
+  CompositionModel model(1.f);
+  model.Init(std::make_unique<RectF>(0, 0, kWidth, kHeight), 0, 30, 30, false);
+  rapidjson::Document data;
+  data.Parse(R"({"k":[{"s":{"t":"ABC","f":"StaticTestFont","s":40,
+                            "lh":20,"j":0,"fc":[0,0,0]},"t":0}]})");
+  StaticTextRun run(TestFontVariant::kNarrow);
+  run.animations.text_keyframe =
+      AnimatableValueParser::ParseDocumentData(data, model)->CreateAnimation();
+  ASSERT_FALSE(run.data_source->GetLayoutOnlyOnce());
+  Draw(run);
+  RectF layout;
+  ASSERT_TRUE(run.content->GetRect(layout));
+  RectF bounds;
+  ASSERT_TRUE(run.content->GetRenderBounds(bounds));
+  EXPECT_GT(bounds.GetHeight(), layout.GetHeight());
+
+  auto* doc = run.animations.text_keyframe->GetKeyframe(0)
+                  ->GetStartValue<DocumentData>();
+  ASSERT_NE(doc, nullptr);
+  doc->SetText("ANIMATION");
+  RectF pending;
+  ASSERT_TRUE(run.content->GetRenderBounds(pending));
+  ExpectSameBounds(pending, bounds);
+  Draw(run);
+  RectF updated;
+  ASSERT_TRUE(run.content->GetRect(updated));
+  EXPECT_GT(updated.GetWidth(), layout.GetWidth() * 2);
+  ASSERT_TRUE(run.content->GetRenderBounds(bounds));
+  EXPECT_LE(bounds.GetLeft(), updated.GetLeft());
+  EXPECT_GE(bounds.GetRight(), updated.GetRight());
+  EXPECT_GT(bounds.GetHeight(), updated.GetHeight());
+}
+
+TEST_F(TextContentTextraStaticFontTest, MatteAddsNoDocumentReadsWithAnimator) {
+  StaticTextRun run(TestFontVariant::kNarrow);
+  Draw(run);
+  run.animations.animator_property_list.emplace_back().text_size_callback =
+      FloatKeyframeAnimation::MakeDefault();
+  auto* text = static_cast<FixedTextKeyframeAnimation*>(
+      run.animations.text_keyframe.get());
+  text->reads = 0;
+  RectF layout;
+  ASSERT_TRUE(run.content->GetRect(layout));
+  const int layout_reads = text->reads;
+  text->reads = 0;
+  RectF bounds;
+  ASSERT_TRUE(run.content->GetRenderBounds(bounds));
+  EXPECT_EQ(text->reads, layout_reads);
+  EXPECT_GE(bounds.GetWidth(), layout.GetWidth());
+}
 
 TEST_F(TextContentTextraStaticFontTest,
        DrawRefreshesCachedStaticLayoutAfterFontDataChanges) {

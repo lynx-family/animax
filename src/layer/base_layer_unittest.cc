@@ -16,6 +16,7 @@
 #include "src/animation/interpolator/interpolator.h"
 #include "src/layer/camera_layer.h"
 #include "src/layer/composition_layer.h"
+#include "src/layer/text_helper.h"
 #include "src/model/animatable/animatable_transform_model.h"
 #include "src/model/keyframe/keyframe_model.h"
 #include "src/parser/animatable/animatable_transform_parser.h"
@@ -153,6 +154,96 @@ TEST(BaseLayerTest, PositionQueryUsesCurrentProgressWithoutDrawing) {
   EXPECT_FLOAT_EQ(layer.GetPositionInParent().x, 30.f);
   EXPECT_FLOAT_EQ(position.x, 20.f);
   EXPECT_FLOAT_EQ(position.y, 40.f);
+}
+
+TEST(BaseLayerTest, MatteUsesRenderBoundsInNestedCompositions) {
+  class TestText : public TextContent {
+   public:
+    void Draw(Canvas&, int32_t) override { ready_ = true; }
+    bool GetRect(RectF& rect) override {
+      if (!ready_) {
+        return false;
+      }
+      rect.Set(10, 14, 90, 40);
+      return true;
+    }
+    bool GetRenderBounds(RectF& rect) override {
+      if (!GetRect(rect)) {
+        return false;
+      }
+      rect.Union(10, 10, 90, 40);
+      return true;
+    }
+
+   private:
+    bool ready_ = false;
+  };
+  class TestHelper : public TextHelper {
+   public:
+    std::unique_ptr<TextContent> CreateTextContent(
+        const TextContentDataSource&) override {
+      return std::make_unique<TestText>();
+    }
+  } helper;
+  constexpr char json[] = R"({
+    "v":"5.6.10","fr":30,"ip":0,"op":30,"w":100,"h":50,
+    "assets":[{"id":"title","layers":[
+      {"ind":1,"ty":5,"nm":"label","ip":0,"op":30,"ks":{"p":{"k":[0,2]}},
+       "t":{"d":{"k":[{"s":{"t":"A","f":"Test","s":12,"lh":14},"t":0}]}}}
+    ]}],
+    "layers":[
+      {"ind":1,"ty":0,"nm":"group","refId":"title","w":100,"h":50,
+       "ip":0,"op":30,"ks":{}},
+      {"ind":2,"ty":1,"nm":"shine","sw":100,"sh":50,"sc":"#ffffff",
+       "ip":0,"op":30,"ks":{}}
+    ]
+  })";
+  auto model = CompositionParser::Parse(json, std::strlen(json), 1.f, true);
+  ASSERT_NE(model, nullptr);
+  auto root_model = LayerParser::Parse(*model);
+  CompositionLayer root(*root_model, *model);
+  root.SetLayerModels(model->GetLayers());
+  auto* previous = &TextHelper::Impl();
+  TextHelper::RegisterImpl(&helper);
+  root.Init();
+  TextHelper::RegisterImpl(previous);
+  auto* shine = root.FindByName("shine");
+  ASSERT_NE(shine, nullptr);
+  Matrix matrix;
+  auto* group = root.FindByName("group");
+  ASSERT_NE(group, nullptr);
+  auto* label = root.FindByName("label");
+  ASSERT_NE(label, nullptr);
+  for (auto* matte : {label, group}) {
+    shine->SetMattedLayer(matte);
+    RectF bounds(20, -4, 60, 56);
+    shine->IntersectBoundsWithMatte(bounds, matrix);
+    EXPECT_FLOAT_EQ(bounds.GetTop(), 0.f);
+    EXPECT_FLOAT_EQ(bounds.GetBottom(), 50.f);
+    EXPECT_FLOAT_EQ(bounds.GetWidth(), 40.f);
+  }
+
+  TestSkityCanvas skity_canvas;
+  Canvas canvas(&skity_canvas, 100, 50, nullptr);
+  label->DrawLayer(canvas, matrix, 255);
+  for (auto* matte : {label, group}) {
+    RectF layout;
+    matte->GetBounds(layout, matrix, true);
+    EXPECT_FLOAT_EQ(layout.GetTop(), 16.f);
+    shine->SetMattedLayer(matte);
+    RectF bounds(20, 0, 60, 50);
+    shine->IntersectBoundsWithMatte(bounds, matrix);
+    EXPECT_FLOAT_EQ(bounds.GetTop(), 12.f);
+    EXPECT_FLOAT_EQ(bounds.GetBottom(), 42.f);
+    EXPECT_FLOAT_EQ(bounds.GetWidth(), 40.f);
+  }
+
+  auto solid_model = MakeTestLayerModel(*model);
+  TestBaseLayer solid(*solid_model, *model, RectF(10, 14, 90, 40));
+  shine->SetMattedLayer(&solid);
+  RectF bounds(20, 0, 60, 50);
+  shine->IntersectBoundsWithMatte(bounds, matrix);
+  EXPECT_FLOAT_EQ(bounds.GetTop(), 14.f);
 }
 
 TEST(BaseLayerTest, CanvasBoundsUseInverseOfProjectedZ0Plane) {

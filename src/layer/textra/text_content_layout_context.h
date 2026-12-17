@@ -7,9 +7,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "src/layer/textra/textra_include.h"
+#include "src/model/rect_model.h"
 
 namespace lynx {
 namespace animax {
@@ -25,6 +27,7 @@ class TextContentLayoutContext {
   textra_layout_region_t* GetLayoutRegion() const {
     return layout_region_.get();
   }
+  bool GetRawGlyphBounds(RectF& out_bounds);
   bool IsBoxMode() const { return is_box_mode_; }
 
  private:
@@ -32,6 +35,7 @@ class TextContentLayoutContext {
   textra_capi::Layout engine_;
   lynx::animax::textra_capi::Paragraph paragraph_;
   lynx::animax::textra_capi::Region layout_region_;
+  std::optional<RectF> glyph_bounds_;
   bool is_box_mode_ = false;
 };
 

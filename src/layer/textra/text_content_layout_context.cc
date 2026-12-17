@@ -259,6 +259,39 @@ bool TextContentLayoutContext::Layout(const TextContentDataSource& data_source,
   layout_region_ = std::move(region);
   paragraph_ = std::move(paragraph);
   is_box_mode_ = is_box_mode;
+  glyph_bounds_.reset();
+  return true;
+}
+
+bool TextContentLayoutContext::GetRawGlyphBounds(RectF& out_bounds) {
+  if (glyph_bounds_) {
+    out_bounds = *glyph_bounds_;
+    return true;
+  }
+  auto* region = GetLayoutRegion();
+  if (!region) {
+    return false;
+  }
+  RectF glyphs;
+  textra_layout_region_metrics_t metrics{};
+  metrics.struct_size = sizeof(metrics);
+  if (!CheckTextra(textra_layout_region_get_metrics(region, &metrics))) {
+    return false;
+  }
+  for (uint32_t i = 0; i < metrics.line_count; ++i) {
+    // The C API already reports tight bounds relative to the region.
+    textra_rect_t rect{};
+    if (!CheckTextra(textra_text_line_get_bounds(region, i, nullptr,
+                                                 TEXTRA_TRUE, &rect))) {
+      return false;
+    }
+    glyphs.Union(rect.left, rect.top, rect.right, rect.bottom);
+  }
+  if (glyphs.IsEmpty() && metrics.line_count != 0) {
+    return false;
+  }
+  glyph_bounds_ = glyphs;
+  out_bounds = glyphs;
   return true;
 }
 
