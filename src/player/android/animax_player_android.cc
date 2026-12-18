@@ -818,10 +818,43 @@ static void UpdateLayerProperty(JNIEnv* env, jobject jcaller, jlong player,
       }));
 }
 
+static void LoadAssetsWithCallback(JNIEnv* env, jobject jcaller, jlong player,
+                                   jobject callback) {
+  auto player_ptr = GetAnimaXPlayerSharedPtr(player);
+  if (!player_ptr || !callback) {
+    return;
+  }
+  player_ptr->LoadAssetsWithCallback(
+      [ref = lynx::base::android::ScopedGlobalJavaRef<jobject>(env, callback)] {
+        Java_AnimaXPlayer_onAssetsLoaded(
+            lynx::base::android::AttachCurrentThread(), ref.Get());
+      });
+}
+
+static void GetLayerBounds(JNIEnv* env, jobject jcaller, jlong player,
+                           jbyteArray layer_name, jboolean root,
+                           jobject callback) {
+  using lynx::animax::LayerBoundsSpace;
+  auto player_ptr = GetAnimaXPlayerSharedPtr(player);
+  if (!player_ptr || !callback) {
+    return;
+  }
+  player_ptr->GetLayerBounds(
+      lynx::base::android::JNIConvertHelper::ConvertToString(env, layer_name),
+      root ? LayerBoundsSpace::kRoot : LayerBoundsSpace::kParent,
+      [ref = lynx::base::android::ScopedGlobalJavaRef<jobject>(env, callback)](
+          bool success, float x, float y, float width, float height) {
+        Java_AnimaXPlayer_onLayerBounds(
+            lynx::base::android::AttachCurrentThread(), ref.Get(), success, x,
+            y, width, height);
+      });
+}
+
 static void AddLayerPropertyCallback(JNIEnv* env, jobject jcaller, jlong player,
                                      jint type, jobject key_path,
                                      jobject value_callback, jobject callback) {
-  DCHECK(key_path && value_callback);
+  // A null value callback removes the current override.
+  DCHECK(key_path);
   auto player_ptr = GetAnimaXPlayerSharedPtr(player);
   if (!player_ptr) {
     return;

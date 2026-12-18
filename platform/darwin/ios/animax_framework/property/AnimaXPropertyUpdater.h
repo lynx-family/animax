@@ -65,6 +65,10 @@ NS_ASSUME_NONNULL_BEGIN
                    valueCallback:(AnimaXValueCallback *)valueCallback
                         callback:(nullable id<AnimaXPropertyCallback>)callback;
 
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback;
+
 /**
  * Get all descendant keys for a keypath.
  * @param keyPath The keypath to get keys for.

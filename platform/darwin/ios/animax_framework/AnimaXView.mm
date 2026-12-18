@@ -368,6 +368,22 @@
   return [_player getAnimaXContext];
 }
 
+- (void)loadAssetsWithCallback:(dispatch_block_t)callback {
+  [_player loadAssetsWithCallback:callback];
+}
+
+- (void)getLayerBounds:(NSString *)layerName
+                 space:(AnimaXLayerBoundsSpace)space
+              callback:(AnimaXLayerBoundsCallback)callback {
+  [_player getLayerBounds:layerName space:space callback:callback];
+}
+
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback {
+  [_player removeLayerPropertyCallback:propertyType keyPath:keyPath callback:callback];
+}
+
 - (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *)tracks
                     durationMs:(double)durationMs
                     completion:(nullable AnimaXLayerPropertyAnimationCompletion)completion {

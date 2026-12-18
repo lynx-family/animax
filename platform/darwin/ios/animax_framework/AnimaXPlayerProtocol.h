@@ -2,7 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <CoreGraphics/CGGeometry.h>
 #import <Foundation/Foundation.h>
+#import <dispatch/dispatch.h>
 
 #import <AnimaX/AnimaXComposition.h>
 #import <AnimaX/AnimaXContext.h>
@@ -18,6 +20,13 @@
 @protocol AnimaXKeyPathListCallback;
 
 NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSUInteger, AnimaXLayerBoundsSpace) {
+  AnimaXLayerBoundsSpaceParent = 0,
+  AnimaXLayerBoundsSpaceRoot = 1,
+};
+
+typedef void (^AnimaXLayerBoundsCallback)(BOOL success, CGRect bounds);
 
 typedef NS_ENUM(NSUInteger, VisibilityState) {
   // Changed when app enter foreground or background
@@ -151,6 +160,22 @@ typedef NS_ENUM(NSUInteger, VisibilityState) {
  * @param callback Callback to be notified with the list of AnimaXKeyPath objects
  */
 - (void)getKeysForKeyPath:(AnimaXKeyPath *)keyPath callback:(id<AnimaXKeyPathListCallback>)callback;
+
+/// Loads dynamic assets after the animation is ready without starting playback.
+/// The completion runs on the main thread.
+- (void)loadAssetsWithCallback:(dispatch_block_t)callback;
+
+/// Returns native layer coordinates on the main thread. A failed lookup returns NO and CGRectZero.
+/// Do not call getLayerBounds from a value callback, as it may cause infinite recursion.
+/// Query bounds before registering the value callback instead.
+- (void)getLayerBounds:(NSString *)layerName
+                 space:(AnimaXLayerBoundsSpace)space
+              callback:(AnimaXLayerBoundsCallback)callback;
+
+/// Clears the dynamic value callback for the matching property and key path.
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback;
 
 @optional
 

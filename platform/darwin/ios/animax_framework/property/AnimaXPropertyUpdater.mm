@@ -170,6 +170,31 @@
   }
 }
 
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback {
+  auto player = _playerWeakPtr.lock();
+  if (!player) {
+    [self callError:callback withMessage:@"AnimaX player is null"];
+    return;
+  }
+  if (!keyPath) {
+    [self callError:callback withMessage:@"Key path is null"];
+    return;
+  }
+
+  auto nativeKeyPath = [keyPath toNative];
+  if (!nativeKeyPath) {
+    [self callError:callback withMessage:@"Failed to convert key path"];
+    return;
+  }
+
+  // A null value callback removes the override for this property and key path.
+  auto layerType = static_cast<lynx::animax::LayerPropertyType>(propertyType);
+  player->AddLayerPropertyCallback(lynx::animax::LayerCallbackRequest::Make(
+      layerType, std::move(nativeKeyPath), nullptr, [self createNativeCallback:callback]));
+}
+
 - (void)getKeysForKeyPath:(AnimaXKeyPath *)keyPath
                  callback:(nullable id<AnimaXKeyPathListCallback>)callback {
   auto player = _playerWeakPtr.lock();
@@ -281,7 +306,7 @@
 
 #pragma mark - Callback Helper Methods
 
-- (std::function<void(const lynx::animax::PropertyUpdateResponse &response)>)createNativeCallback:
+- (lynx::animax::AnimaXPropertyCallback)createNativeCallback:
     (nullable id<AnimaXPropertyCallback>)callback {
   if (!callback) {
     return nullptr;
