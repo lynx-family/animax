@@ -4,7 +4,6 @@
 
 #include "src/layer/textra/text_gradient_skity_canvas_helper.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -13,6 +12,7 @@
 #include "gtest/gtest.h"
 #include "skity/effect/shader.hpp"
 #include "skity/graphic/paint.hpp"
+#include "skity/graphic/path_builder.hpp"
 #include "skity/io/data.hpp"
 #include "skity/render/canvas.hpp"
 #include "skity/text/typeface.hpp"
@@ -346,7 +346,7 @@ TEST(TextGradientSkityCanvasHelperTest,
       5,
   };
   ASSERT_EQ(callbacks.draw_path(target, &path, paint.get()), TEXTRA_STATUS_OK);
-  skity::Path expected;
+  skity::PathBuilder expected;
   expected.MoveTo(2.f, 3.f)
       .LineTo(5.f, 6.f)
       .LineTo(2.f, 3.f)
@@ -357,11 +357,7 @@ TEST(TextGradientSkityCanvasHelperTest,
       .CubicTo(5.f, 6.f, 9.f, 3.f, 14.f, 8.f);
   ASSERT_EQ(canvas.GetPaths().size(), 1u);
   const auto& actual = canvas.GetPaths().front();
-  EXPECT_TRUE(std::equal(actual.VerbsBegin(), actual.VerbsEnd(),
-                         expected.VerbsBegin(), expected.VerbsEnd()));
-  EXPECT_TRUE(std::equal(
-      actual.Points(), actual.Points() + actual.CountPoints(),
-      expected.Points(), expected.Points() + expected.CountPoints()));
+  EXPECT_EQ(actual, expected.Detach());
   EXPECT_EQ(canvas.GetPathPaints().front().GetStyle(),
             skity::Paint::kStrokeAndFill_Style);
 
