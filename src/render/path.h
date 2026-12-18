@@ -11,7 +11,8 @@
 
 namespace skity {
 class Path;
-}
+class PathBuilder;
+}  // namespace skity
 namespace lynx {
 namespace animax {
 
@@ -33,7 +34,7 @@ enum class PathDirection : uint8_t {
 class Path : public Value {
  public:
   Path();
-  explicit Path(skity::Path const& path);
+  explicit Path(skity::Path path);
   ~Path();
 
   ValueType GetValueType() const override { return ValueType::kPath; }
@@ -94,12 +95,14 @@ class Path : public Value {
 
   std::unique_ptr<Value> Copy() const override;
 
+  // The snapshot is valid until the next edit.
   skity::Path const& GetPath() const;
 
-  skity::Path& GetPath();
-
  private:
-  std::unique_ptr<skity::Path> path_;
+  friend class PathMeasure;
+  skity::PathBuilder& Edit();
+  struct Storage;
+  std::unique_ptr<Storage> storage_;
 };
 
 }  // namespace animax
