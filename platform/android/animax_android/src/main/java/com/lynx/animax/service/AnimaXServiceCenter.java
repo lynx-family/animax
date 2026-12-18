@@ -45,6 +45,11 @@ public class AnimaXServiceCenter {
     createScope(ServiceScope.DEFAULT);
   }
 
+  @Nullable
+  static AnimaXSettingProvider loadDefaultABProvider() {
+    return null;
+  }
+
   /**
    * Gets the singleton instance of AnimaXServiceCenter.
    *
@@ -107,6 +112,11 @@ public class AnimaXServiceCenter {
   public <T extends IAnimaXService> void registerService(
       ServiceScope scope, @NonNull Class<T> clazz, @NonNull T instance) {
     registerServiceInner(scope, clazz, instance);
+    if (clazz == IAnimaXSettingService.class && ServiceScope.DEFAULT.equals(scope)) {
+      AnimaXLog.w(TAG,
+          "Registering IAnimaXSettingService in DEFAULT is deprecated. "
+              + "Use AnimaXCommonSettingService providers instead.");
+    }
   }
 
   /**
