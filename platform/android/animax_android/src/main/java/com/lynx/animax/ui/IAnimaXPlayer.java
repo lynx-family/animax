@@ -16,6 +16,8 @@ import com.lynx.animax.property.AnimaXKeyPathListCallback;
 import com.lynx.animax.property.AnimaXPropertyCallback;
 import com.lynx.animax.property.AnimaXValueCallback;
 import com.lynx.animax.property.AnimaXValueParam;
+import com.lynx.animax.property.LayerBoundsCallback;
+import com.lynx.animax.property.LayerBoundsSpace;
 import com.lynx.animax.property.LayerPropertyAnimationCallback;
 import com.lynx.animax.property.LayerPropertyAnimationTrack;
 import com.lynx.animax.property.LayerPropertyType;
@@ -381,6 +383,19 @@ public interface IAnimaXPlayer {
    * @param antiAliasing if true, enables anti-aliasing.
    */
   void setAntiAliasing(boolean antiAliasing);
+
+  /**
+   * Loads assets after dynamic resource updates without starting playback.
+   * Call after the animation is ready. The callback runs on the UI thread on success only.
+   * Players without dynamic asset loading support ignore this request.
+   */
+  default void loadAssetsWithCallback(@NonNull Runnable callback) {}
+
+  /** Queries a layer by name in parent or root coordinates. Results arrive on the UI thread. */
+  default void getLayerBounds(@NonNull String layerName, @NonNull LayerBoundsSpace space,
+      @NonNull LayerBoundsCallback callback) {
+    UIThreadUtils.runOnUiThread(() -> callback.onResult(false, 0, 0, 0, 0));
+  }
 
   // Dynamic resource
 
