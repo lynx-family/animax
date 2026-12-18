@@ -3,6 +3,9 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <AnimaX/AnimaXImageView.h>
+#import <AnimaX/AnimaXKeyPath.h>
+#import <AnimaX/AnimaXPropertyCallback.h>
+#import <AnimaX/AnimaXValueCallback.h>
 #import <AnimaX/AnimaXView.h>
 
 #import <XCTest/XCTest.h>
@@ -98,7 +101,38 @@ static NSString *TestEasyLottieJson() {
          @"\"bm\":0}],\"markers\":[]}";
 }
 
-@interface AnimaXViewTest : XCTestCase
+static NSString *TestAmountJson() {
+  return @"{\"v\":\"5.7.4\",\"fr\":30,\"ip\":0,\"op\":60,\"w\":360,\"h\":160,\"assets\":[],"
+         @"\"fonts\":{\"list\":[{\"fName\":\"Roboto-Regular\",\"fFamily\":\"sans-serif\","
+         @"\"fStyle\":\"Regular\",\"ascent\":75}]},\"layers\":["
+         @"{\"ind\":1,\"ty\":5,\"nm\":\"symbol\",\"ip\":0,\"op\":60,\"st\":0,\"sr\":1,"
+         @"\"ks\":{\"p\":{\"a\":0,\"k\":[132,100,0]},\"o\":{\"a\":0,\"k\":100},"
+         @"\"a\":{\"a\":0,\"k\":[0,0,0]},\"s\":{\"a\":0,\"k\":[100,100,100]},\"r\":{\"a\":0,\"k\":"
+         @"0}},"
+         @"\"t\":{\"d\":{\"k\":[{\"s\":{\"t\":\"¥\",\"f\":\"Roboto-Regular\",\"s\":24,\"j\":0,"
+         @"\"tr\":0,\"lh\":32,\"ls\":0,\"fc\":[0,0,0]},\"t\":0}]},"
+         @"\"m\":{\"g\":1,\"a\":{\"a\":0,\"k\":[0,0]}},\"a\":[]}},"
+         @"{\"ind\":2,\"ty\":5,\"nm\":\"amount\",\"ip\":0,\"op\":60,\"st\":0,\"sr\":1,"
+         @"\"ks\":{\"p\":{\"a\":0,\"k\":[158,100,0]},\"o\":{\"a\":0,\"k\":100},"
+         @"\"a\":{\"a\":0,\"k\":[0,0,0]},\"s\":{\"a\":0,\"k\":[100,100,100]},\"r\":{\"a\":0,\"k\":"
+         @"0}},"
+         @"\"t\":{\"d\":{\"k\":[{\"s\":{\"t\":\"20\",\"f\":\"Roboto-Regular\",\"s\":40,\"j\":0,"
+         @"\"tr\":0,\"lh\":48,\"ls\":0,\"fc\":[0,0,0]},\"t\":0}]},"
+         @"\"m\":{\"g\":1,\"a\":{\"a\":0,\"k\":[0,0]}},\"a\":[]}}]}";
+}
+
+@interface TestPositionCallback : AnimaXValueCallback
+@property(nonatomic, assign) CGFloat x;
+@end
+
+@implementation TestPositionCallback
+- (AnimaXValueParam *)getValue:(AnimaXFrameInfo *)frameInfo {
+  return [AnimaXValueParam paramWithCoordinateX:self.x y:100];
+}
+@end
+
+@interface AnimaXViewTest : XCTestCase <AnimaXPropertyCallback>
+@property(nonatomic, strong) XCTestExpectation *propertyUpdated;
 @property(nonatomic, strong) UIView<AnimaXViewProtocol, AnimaXPlayerProtocol> *view;
 @property(nonatomic, strong) id<AnimaXPlayerProtocol> player;
 @end
@@ -148,6 +182,147 @@ static NSString *TestEasyLottieJson() {
 
   XCTAssertEqual(player.scale, 3);
   XCTAssertEqual(context.scale, 2);
+}
+
+#pragma mark Test: Native Player
+
+- (void)loadBeforePlayback:(NSString *)json {
+  XCTestExpectation *ready = [self expectationWithDescription:@"Animation ready"];
+  TestStartListener *listener = [[TestStartListener alloc] init];
+  listener.onReadyBlock = ^{
+    [ready fulfill];
+  };
+  [self.view addAnimationEventListener:listener];
+  [self.view setAutoplay:NO];
+  [self.view setDynamicResource:YES];
+  [self.view setJson:json];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+
+  XCTestExpectation *loaded = [self expectationWithDescription:@"Assets loaded"];
+  [self.view loadAssetsWithCallback:^{
+    XCTAssertTrue(NSThread.isMainThread);
+    [loaded fulfill];
+  }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+  XCTAssertFalse(listener.didStart);
+  XCTAssertFalse([self.view isAnimating]);
+  [self.view removeAnimationEventListener:listener];
+}
+
+- (CGRect)boundsForLayer:(NSString *)name space:(AnimaXLayerBoundsSpace)space found:(BOOL)found {
+  XCTestExpectation *queried = [self expectationWithDescription:@"Layer bounds"];
+  __block CGRect result = CGRectZero;
+  [self.view getLayerBounds:name
+                      space:space
+                   callback:^(BOOL success, CGRect bounds) {
+                     XCTAssertTrue(NSThread.isMainThread);
+                     XCTAssertEqual(success, found);
+                     result = bounds;
+                     [queried fulfill];
+                   }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+  return result;
+}
+
+- (CGRect)parentBounds:(NSString *)name {
+  CGRect bounds = [self boundsForLayer:name space:AnimaXLayerBoundsSpaceParent found:YES];
+  XCTAssertFalse(CGRectIsEmpty(bounds));
+  return bounds;
+}
+
+- (void)testLoadAssetsAndQueryBoundsWithoutPlayback {
+  AnimaXContext *context = [AnimaXContext contextWithDefaultAbility];
+  context.scale = 1;
+  self.view = [[AnimaXImageView alloc] initWithContext:context];
+  self.view.frame = CGRectMake(0, 0, 1000, 1000);
+  [self loadBeforePlayback:TestEasyLottieJson()];
+
+  NSString *name = @"Intermediate Blue Solid Color 1";
+  XCTAssertTrue(CGRectEqualToRect([self parentBounds:name], CGRectMake(0, 0, 1000, 1000)));
+  CGRect root = [self boundsForLayer:name space:AnimaXLayerBoundsSpaceRoot found:YES];
+  XCTAssertFalse(CGRectIsEmpty(root));
+  CGRect missing = [self boundsForLayer:@"missing" space:AnimaXLayerBoundsSpaceRoot found:NO];
+  XCTAssertTrue(CGRectEqualToRect(missing, CGRectZero));
+  CGRect empty = [self boundsForLayer:@"" space:AnimaXLayerBoundsSpaceParent found:NO];
+  XCTAssertTrue(CGRectEqualToRect(empty, CGRectZero));
+}
+
+- (id<AnimaXPropertyCallback>)propertyCallback {
+  self.propertyUpdated = [self expectationWithDescription:@"Property updated"];
+  return self;
+}
+
+- (void)onSuccess {
+  [self.propertyUpdated fulfill];
+}
+
+- (void)onError:(NSArray<NSString *> *)messages {
+  XCTFail(@"Property update failed: %@", messages);
+  [self.propertyUpdated fulfill];
+}
+
+- (void)moveLayer:(AnimaXKeyPath *)path toX:(CGFloat)x {
+  TestPositionCallback *position = [[TestPositionCallback alloc] init];
+  position.x = x;
+  [self.view addLayerPropertyCallback:LayerPropertyTypeTransformPosition
+                              keyPath:path
+                        valueCallback:position
+                             callback:[self propertyCallback]];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)layoutTextBeforePlayback {
+  // Textra lays out text during drawing. Seek without starting playback and
+  // synchronize with the player before querying the render thread.
+  [self.view seekTo:0];
+  XCTAssertFalse([self.view isAnimating]);
+}
+
+- (void)testRecenterAmountBeforePlayback {
+  AnimaXContext *context = [AnimaXContext contextWithDefaultAbility];
+  context.scale = 1;
+  self.view = [[AnimaXView alloc] initWithContext:context];
+  self.view.frame = CGRectMake(0, 0, 360, 160);
+  [self loadBeforePlayback:TestAmountJson()];
+  [self layoutTextBeforePlayback];
+
+  AnimaXKeyPath *symbolPath = [[AnimaXKeyPath alloc] initWithKeys:@[ @"symbol" ]];
+  AnimaXKeyPath *amountPath = [[AnimaXKeyPath alloc] initWithKeys:@[ @"amount" ]];
+  CGRect symbol = [self parentBounds:@"symbol"];
+  CGRect amount = [self parentBounds:@"amount"];
+  CGFloat center = (CGRectGetMinX(symbol) + CGRectGetMaxX(amount)) / 2;
+  CGFloat gap = CGRectGetMinX(amount) - CGRectGetMaxX(symbol);
+  XCTAssertGreaterThan(gap, 0);
+
+  [self.view updateLayerProperty:amountPath
+                    propertyType:LayerPropertyTypeTextValue
+                           value:[AnimaXValueParam paramWithString:@"100"]
+                        callback:[self propertyCallback]];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+  [self layoutTextBeforePlayback];
+  CGRect updated = [self parentBounds:@"amount"];
+  XCTAssertGreaterThan(updated.size.width, amount.size.width);
+
+  CGFloat left = center - (symbol.size.width + gap + updated.size.width) / 2;
+  [self moveLayer:symbolPath toX:left];
+  [self moveLayer:amountPath toX:left + symbol.size.width + gap];
+  CGRect movedSymbol = [self parentBounds:@"symbol"];
+  CGRect movedAmount = [self parentBounds:@"amount"];
+  XCTAssertEqualWithAccuracy((CGRectGetMinX(movedSymbol) + CGRectGetMaxX(movedAmount)) / 2, center,
+                             0.1);
+  XCTAssertEqualWithAccuracy(CGRectGetMinX(movedAmount) - CGRectGetMaxX(movedSymbol), gap, 0.1);
+  XCTAssertEqualWithAccuracy(movedSymbol.origin.y, symbol.origin.y, 0.1);
+  XCTAssertEqualWithAccuracy(movedAmount.origin.y, amount.origin.y, 0.1);
+
+  for (AnimaXKeyPath *path in @[ symbolPath, amountPath ]) {
+    [self.view removeLayerPropertyCallback:LayerPropertyTypeTransformPosition
+                                   keyPath:path
+                                  callback:[self propertyCallback]];
+    [self waitForExpectationsWithTimeout:5 handler:nil];
+  }
+  XCTAssertTrue(CGRectEqualToRect([self parentBounds:@"symbol"], symbol));
+  XCTAssertTrue(CGRectEqualToRect([self parentBounds:@"amount"], updated));
+  XCTAssertFalse([self.view isAnimating]);
 }
 
 #pragma mark Test: Frame Changed

@@ -499,6 +499,44 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
 }
 
 #pragma mark - Property Updates
+- (void)loadAssetsWithCallback:(dispatch_block_t)callback {
+  if (_player && callback) {
+    _player->LoadAssetsWithCallback(
+        [callback] { dispatch_async(dispatch_get_main_queue(), callback); });
+  }
+}
+
+- (void)getLayerBounds:(NSString *)layerName
+                 space:(AnimaXLayerBoundsSpace)space
+              callback:(AnimaXLayerBoundsCallback)callback {
+  if (!callback) {
+    return;
+  }
+  auto complete = [callback](bool success, float x, float y, float width, float height) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      callback(success, CGRectMake(x, y, width, height));
+    });
+  };
+  const char *name = layerName.UTF8String;
+  if (!_player || !name) {
+    complete(false, 0, 0, 0, 0);
+    return;
+  }
+  _player->GetLayerBounds(name, static_cast<lynx::animax::LayerBoundsSpace>(space),
+                          std::move(complete));
+}
+
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback {
+  [self executePropertyOperation:callback
+                       operation:^(AnimaXPropertyUpdater *updater) {
+                         [updater removeLayerPropertyCallback:propertyType
+                                                      keyPath:keyPath
+                                                     callback:callback];
+                       }];
+}
+
 - (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *)tracks
                     durationMs:(double)durationMs
                     completion:(nullable AnimaXLayerPropertyAnimationCompletion)completion {
