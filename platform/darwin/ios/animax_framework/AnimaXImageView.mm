@@ -6,6 +6,7 @@
 
 #import <AnimaX/AnimaX.h>
 #import <AnimaX/AnimaXPlayer.h>
+#import <AnimaX/AnimaXPropertyCallback.h>
 #import <AnimaX/AnimaXResourceFactoryService.h>
 #import <AnimaX/AnimaXSurfaceDrawable.h>
 #import <Metal/Metal.h>
@@ -358,6 +359,36 @@
 
 - (AnimaXContext *)getAnimaXContext {
   return [_player getAnimaXContext];
+}
+
+- (void)loadAssetsWithCallback:(dispatch_block_t)callback {
+  if ([_player respondsToSelector:_cmd]) {
+    [_player loadAssetsWithCallback:callback];
+  }
+}
+
+- (void)getLayerBounds:(NSString *)layerName
+                 space:(AnimaXLayerBoundsSpace)space
+              callback:(AnimaXLayerBoundsCallback)callback {
+  if ([_player respondsToSelector:_cmd]) {
+    [_player getLayerBounds:layerName space:space callback:callback];
+  } else if (callback) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      callback(NO, CGRectZero);
+    });
+  }
+}
+
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback {
+  if ([_player respondsToSelector:_cmd]) {
+    [_player removeLayerPropertyCallback:propertyType keyPath:keyPath callback:callback];
+  } else if (callback) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [callback onError:@[ @"Removing layer property callbacks is unsupported" ]];
+    });
+  }
 }
 
 - (void)animateLayerProperties:(NSArray<AnimaXLayerPropertyAnimationTrack *> *)tracks

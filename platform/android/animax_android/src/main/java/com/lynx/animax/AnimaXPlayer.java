@@ -27,6 +27,8 @@ import com.lynx.animax.property.AnimaXKeyPathListCallback;
 import com.lynx.animax.property.AnimaXPropertyCallback;
 import com.lynx.animax.property.AnimaXValueCallback;
 import com.lynx.animax.property.AnimaXValueParam;
+import com.lynx.animax.property.LayerBoundsCallback;
+import com.lynx.animax.property.LayerBoundsSpace;
 import com.lynx.animax.property.LayerPropertyAnimationCallback;
 import com.lynx.animax.property.LayerPropertyAnimationTrack;
 import com.lynx.animax.property.LayerPropertyType;
@@ -42,6 +44,8 @@ import com.lynx.animax.util.AnimaXLog;
 import com.lynx.animax.util.AnimaXMetricsCallback;
 import com.lynx.animax.util.DeviceUtil;
 import com.lynx.animax.util.UIThreadUtils;
+import java.lang.Runnable;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 public class AnimaXPlayer implements IAnimaXPlayer {
@@ -720,6 +724,35 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   }
 
   @Override
+  public void loadAssetsWithCallback(@NonNull Runnable callback) {
+    if (checkNativeReady()) {
+      nativeLoadAssetsWithCallback(mPtr, callback);
+    }
+  }
+
+  @CalledByNative
+  private static void onAssetsLoaded(Runnable callback) {
+    UIThreadUtils.runOnUiThread(callback);
+  }
+
+  @Override
+  public void getLayerBounds(@NonNull String layerName, @NonNull LayerBoundsSpace space,
+      @NonNull LayerBoundsCallback callback) {
+    if (!checkNativeReady() || layerName.isEmpty()) {
+      onLayerBounds(callback, false, 0, 0, 0, 0);
+      return;
+    }
+    nativeGetLayerBounds(
+        mPtr, layerName.getBytes(StandardCharsets.UTF_8), space == LayerBoundsSpace.ROOT, callback);
+  }
+
+  @CalledByNative
+  private static void onLayerBounds(
+      LayerBoundsCallback callback, boolean success, float x, float y, float width, float height) {
+    UIThreadUtils.runOnUiThread(() -> callback.onResult(success, x, y, width, height));
+  }
+
+  @Override
   public void updateLayerProperty(LayerPropertyType type, AnimaXKeyPath keyPath,
       AnimaXValueParam param, AnimaXPropertyCallback callback) {
     if (!checkNativeReady()) {
@@ -931,6 +964,11 @@ public class AnimaXPlayer implements IAnimaXPlayer {
 
   private native void nativeSetResourceProperty(long player, int type, String resourceId,
       AnimaXValueParam param, AnimaXPropertyCallback callback);
+
+  private native void nativeLoadAssetsWithCallback(long player, Runnable callback);
+
+  private native void nativeGetLayerBounds(
+      long player, byte[] layerName, boolean root, LayerBoundsCallback callback);
 
   private native void nativeAddLayerPropertyCallback(long player, int type, AnimaXKeyPath keyPath,
       AnimaXValueCallback valueCallback, AnimaXPropertyCallback callback);

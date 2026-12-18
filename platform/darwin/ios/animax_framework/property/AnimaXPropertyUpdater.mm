@@ -129,7 +129,28 @@
                          keyPath:(AnimaXKeyPath *)keyPath
                    valueCallback:(AnimaXValueCallback *)valueCallback
                         callback:(nullable id<AnimaXPropertyCallback>)callback {
-  if (![self validateCallbackInputs:keyPath valueCallback:valueCallback callback:callback]) {
+  if (!valueCallback) {
+    [self callError:callback withMessage:@"Value callback is null"];
+    return;
+  }
+  [self setLayerPropertyCallback:propertyType
+                         keyPath:keyPath
+                   valueCallback:valueCallback
+                        callback:callback];
+}
+
+- (void)removeLayerPropertyCallback:(LayerPropertyType)propertyType
+                            keyPath:(AnimaXKeyPath *)keyPath
+                           callback:(nullable id<AnimaXPropertyCallback>)callback {
+  [self setLayerPropertyCallback:propertyType keyPath:keyPath valueCallback:nil callback:callback];
+}
+
+- (void)setLayerPropertyCallback:(LayerPropertyType)propertyType
+                         keyPath:(AnimaXKeyPath *)keyPath
+                   valueCallback:(nullable AnimaXValueCallback *)valueCallback
+                        callback:(nullable id<AnimaXPropertyCallback>)callback {
+  if (!keyPath) {
+    [self callError:callback withMessage:@"Key path is null"];
     return;
   }
 
@@ -148,12 +169,15 @@
     return;
   }
 
-  // Create native value callback wrapper
-  auto nativeValueCallback = [AnimaXValueCallback createNativeCallback:valueCallback
-                                                          propertyType:propertyType];
-  if (!nativeValueCallback) {
-    [self callError:callback withMessage:@"Failed to create value callback wrapper"];
-    return;
+  // Only an explicit removal may send a null value callback to the player.
+  std::shared_ptr<lynx::animax::AnimaXValueCallback> nativeValueCallback;
+  if (valueCallback) {
+    nativeValueCallback = [AnimaXValueCallback createNativeCallback:valueCallback
+                                                       propertyType:propertyType];
+    if (!nativeValueCallback) {
+      [self callError:callback withMessage:@"Failed to create value callback wrapper"];
+      return;
+    }
   }
 
   auto nativeCallback = [self createNativeCallback:callback];
@@ -251,28 +275,6 @@
 
   if (!value) {
     [self callError:callback withMessage:@"Value parameter is null"];
-    return NO;
-  }
-
-  return YES;
-}
-
-- (BOOL)validateCallbackInputs:(AnimaXKeyPath *)keyPath
-                 valueCallback:(AnimaXValueCallback *)valueCallback
-                      callback:(nullable id<AnimaXPropertyCallback>)callback {
-  auto player = _playerWeakPtr.lock();
-  if (!player) {
-    [self callError:callback withMessage:@"AnimaX player is null"];
-    return NO;
-  }
-
-  if (!keyPath) {
-    [self callError:callback withMessage:@"Key path is null"];
-    return NO;
-  }
-
-  if (!valueCallback) {
-    [self callError:callback withMessage:@"Value callback is null"];
     return NO;
   }
 
