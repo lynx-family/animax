@@ -32,7 +32,10 @@ allprojects {
         maven {
             url = uri("https://central.sonatype.com/repository/maven-snapshots/")
             mavenContent { snapshotsOnly() }
-            content { includeModule("org.lynxsdk.lynx", "lynxtextra") }
+            content {
+                includeModule("org.lynxsdk.lynx", "lynxtextra")
+                includeModule("org.lynxsdk.lynx", "skity-native")
+            }
         }
         google()
         mavenCentral()

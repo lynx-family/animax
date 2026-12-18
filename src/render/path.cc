@@ -4,7 +4,10 @@
 
 #include "src/render/path.h"
 
-#include "skity/graphic/path.hpp"
+#include <optional>
+#include <utility>
+
+#include "skity/graphic/path_builder.hpp"
 #include "skity/graphic/path_op.hpp"
 #include "src/render/skity_util.h"
 
@@ -27,102 +30,121 @@ static skity::PathOp::Op ConvertToSkityPathOp(PathOp op) {
 }
 }  // namespace
 
-Path::Path() : path_(std::make_unique<skity::Path>()) {}
-Path::Path(skity::Path const &path)
-    : path_(std::make_unique<skity::Path>(path)) {}
+struct Path::Storage {
+  skity::PathBuilder builder;
+  std::optional<skity::Path> snapshot;
+};
+
+Path::Path() : storage_(std::make_unique<Storage>()) {}
+Path::Path(skity::Path path) : Path() {
+  storage_->builder = skity::PathBuilder(std::move(path));
+}
 Path::~Path() = default;
 
-skity::Path const &Path::GetPath() const { return *path_; }
+skity::Path const &Path::GetPath() const {
+  if (!storage_->snapshot) {
+    storage_->snapshot.emplace(storage_->builder.Snapshot());
+  }
+  return *storage_->snapshot;
+}
 
-skity::Path &Path::GetPath() { return *path_; }
+skity::PathBuilder &Path::Edit() {
+  storage_->snapshot.reset();
+  return storage_->builder;
+}
 
 void Path::Set(Path &path) {
-  path_->Reset();
-  path_->AddPath(*path.path_);
-  path_->SetFillType(path.path_->GetFillType());
+  Reset();
+  AddPath(path);
+  storage_->builder.SetFillType(path.storage_->builder.GetFillType());
 }
 
 void Path::SetFillType(PathFillType type) {
   if (type == PathFillType::kWinding) {
-    path_->SetFillType(skity::Path::PathFillType::kWinding);
+    Edit().SetFillType(skity::Path::PathFillType::kWinding);
   } else {
-    path_->SetFillType(skity::Path::PathFillType::kEvenOdd);
+    Edit().SetFillType(skity::Path::PathFillType::kEvenOdd);
   }
 }
 
-void Path::MoveTo(float x, float y) { path_->MoveTo(x, y); }
+void Path::MoveTo(float x, float y) { Edit().MoveTo(x, y); }
 
 void Path::CubicTo(float x1, float y1, float x2, float y2, float x3, float y3) {
-  path_->CubicTo(x1, y1, x2, y2, x3, y3);
+  Edit().CubicTo(x1, y1, x2, y2, x3, y3);
 }
 
-void Path::LineTo(float x, float y) { path_->LineTo(x, y); }
+void Path::LineTo(float x, float y) { Edit().LineTo(x, y); }
 
-void Path::Reset() { path_->Reset(); }
+void Path::Reset() { Edit().Reset(); }
 
 void Path::AddPath(Path &path, Matrix &matrix) {
-  if (path_->IsEmpty()) {
+  if (IsEmpty()) {
     // FIXME: FillType is changed when first path is added
-    path_->SetFillType(path.path_->GetFillType());
+    Edit().SetFillType(path.storage_->builder.GetFillType());
   }
 
   if (matrix.IsIdentity()) {
-    path_->AddPath(*path.path_);
+    AddPath(path);
   } else {
-    path_->AddPath(*path.path_, matrix.GetMatrix());
+    storage_->builder.AddPath(path.GetPath(), matrix.GetMatrix());
+    storage_->snapshot.reset();
   }
 }
 
-void Path::AddPath(Path &path) { path_->AddPath(*path.path_); }
+void Path::AddPath(Path &path) {
+  // When appending to ourselves, keep the source snapshot alive until consumed.
+  storage_->builder.AddPath(path.GetPath());
+  storage_->snapshot.reset();
+}
 
 void Path::ComputeBounds(RectF &out_bounds, bool exact) const {
-  auto rect = path_->GetBounds();
+  auto rect = storage_->builder.GetBounds();
 
   out_bounds.Set(rect.Left(), rect.Top(), rect.Right(), rect.Bottom());
 }
 
-void Path::Transform(Matrix &matrix) {
-  *path_ = path_->CopyWithMatrix(matrix.GetMatrix());
-}
+void Path::Transform(Matrix &matrix) { Edit().Transform(matrix.GetMatrix()); }
 
 void Path::Offset(float x, float y) {
   auto matrix = skity::Matrix::Translate(x, y);
-  *path_ = path_->CopyWithMatrix(matrix);
+  Edit().Transform(matrix);
 }
 
 void Path::ArcTo(const RectF &oval, float start_angle, float sweep_angle,
                  bool force_move_to) {
   auto rect = SkityUtil::MakeSkityRect(oval);
 
-  path_->ArcTo(rect, start_angle, sweep_angle, force_move_to);
+  Edit().ArcTo(rect, start_angle, sweep_angle, force_move_to);
 }
 
 void Path::Op(Path &path1, Path &path2, PathOp op) {
-  path_->Reset();
+  Reset();
+  skity::Path result;
 
   if (op == PathOp::kReverseDifference) {
     skity::PathOp::Execute(path2.GetPath(), path1.GetPath(),
-                           skity::PathOp::Op::kDifference, path_.get());
+                           skity::PathOp::Op::kDifference, &result);
   } else {
     skity::PathOp::Execute(path1.GetPath(), path2.GetPath(),
-                           ConvertToSkityPathOp(op), path_.get());
+                           ConvertToSkityPathOp(op), &result);
   }
+  Edit() = skity::PathBuilder(std::move(result));
 }
 
-void Path::Close() { path_->Close(); }
+void Path::Close() { Edit().Close(); }
 
 void Path::AddOval(const RectF &oval, PathDirection dir) {
   auto rect = SkityUtil::MakeSkityRect(oval);
 
-  path_->AddOval(rect, dir == PathDirection::kCW
+  Edit().AddOval(rect, dir == PathDirection::kCW
                            ? skity::Path::Direction::kCW
                            : skity::Path::Direction::kCCW);
 }
 
-bool Path::IsEmpty() const { return path_->IsEmpty(); }
+bool Path::IsEmpty() const { return storage_->builder.IsEmpty(); }
 
 std::unique_ptr<Value> Path::Copy() const {
-  return ValueFactory::Make<Path>(*path_);
+  return ValueFactory::Make<Path>(storage_->builder.Snapshot());
 }
 
 }  // namespace animax

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <skity/effect/mask_filter.hpp>
 #include <skity/effect/shader.hpp>
+#include <skity/graphic/path_builder.hpp>
 #include <skity/skity.hpp>
 #include <skity/text/glyph.hpp>
 #include <skity/text/text_blob.hpp>
@@ -122,7 +123,8 @@ void DrawPaint(const textra_paint_t *source, skity::Paint paint, Draw draw) {
   draw(paint);
 }
 
-textra_status_t AppendPath(skity::Path &output, const textra_path_t &path) {
+textra_status_t AppendPath(skity::PathBuilder &output,
+                           const textra_path_t &path) {
   const auto *p = path.points;
   if (path.point_count && !p) return TEXTRA_STATUS_INVALID_ARGUMENT;
   switch (path.kind) {
@@ -337,9 +339,10 @@ const textra_backend_canvas_api_t &TextGradientSkityCanvasHelper::Callbacks() {
     api.draw_path = [](void *value, const textra_path_t *source_path,
                        const textra_paint_t *source) {
       if (!source_path) return TEXTRA_STATUS_INVALID_ARGUMENT;
-      skity::Path path;
-      auto status = AppendPath(path, *source_path);
+      skity::PathBuilder builder;
+      auto status = AppendPath(builder, *source_path);
       if (status != TEXTRA_STATUS_OK) return status;
+      const auto path = builder.Detach();
       auto *canvas =
           static_cast<TextGradientSkityCanvasHelper *>(value)->canvas_;
       DrawPaint(source, MakePaint(source), [&](const skity::Paint &paint) {
@@ -350,8 +353,9 @@ const textra_backend_canvas_api_t &TextGradientSkityCanvasHelper::Callbacks() {
     api.draw_arc_to = [](void *value, float x1, float y1, float x2, float y2,
                          float x3, float y3, float radius,
                          const textra_paint_t *source) {
-      skity::Path path;
-      path.MoveTo(x1, y1).ArcTo(x2, y2, x3, y3, radius);
+      skity::PathBuilder builder;
+      builder.MoveTo(x1, y1).ArcTo(x2, y2, x3, y3, radius);
+      const auto path = builder.Detach();
       auto *canvas =
           static_cast<TextGradientSkityCanvasHelper *>(value)->canvas_;
       DrawPaint(source, MakePaint(source), [&](const skity::Paint &paint) {

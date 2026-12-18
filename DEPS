@@ -142,7 +142,7 @@ deps = {
     'third_party/skity': {
         "type": "solution",
         "url": "https://github.com/lynx-family/skity.git",
-        "commit": "b0b789941bd3bfe5082bb7e7cb7fc93eacd34f68",
+        "commit": "0b3ea993400ae865eb614bb0bed96902fcdb25e5",  # v1.1.0-alpha.8
         "deps_file": "hab/DEPS",
         "ignore_in_git": True,
     },
