@@ -266,12 +266,13 @@ uniform samplerExternalOES video;
 uniform highp mat4 transformMatrix;
 uniform vec4 rgbFrame;
 uniform vec4 aFrame;
+uniform bool opaque;
 
 out vec4 color;
 void main() {
     vec2 alphaFrameCoord = vec2(tc.x * aFrame.z + aFrame.x, tc.y * aFrame.w + aFrame.y);
     alphaFrameCoord = (transformMatrix * vec4(alphaFrameCoord.x, 1.0 - alphaFrameCoord.y, 0.0, 1.0)).xy;
-    float a = texture(video, alphaFrameCoord).r;
+    float a = opaque ? 1.0 : texture(video, alphaFrameCoord).r;
     vec2 rgbFrameCoord = vec2(tc.x * rgbFrame.z + rgbFrame.x, tc.y * rgbFrame.w + rgbFrame.y);
     rgbFrameCoord = (transformMatrix * vec4(rgbFrameCoord.x, 1.0 - rgbFrameCoord.y, 0.0, 1.0)).xy;
     color = vec4(min(texture(video, rgbFrameCoord).rgb, vec3(a)), a);

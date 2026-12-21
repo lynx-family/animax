@@ -22,6 +22,18 @@ class VideoShader {
  public:
   static std::unique_ptr<VideoShader> Make(
       std::shared_ptr<AnimaXAbility> ability);
+  /**
+   * Whether a video is drawn opaque. A video whose alpha part has zero width
+   * or height carries no alpha: its shader outputs alpha 1 instead of taking
+   * alpha from the alpha part. The Harmony shader still samples the alpha part
+   * and ignores the sample, one extra texture sample per pixel, to keep its
+   * single texture() call site; the other shaders skip the sample.
+   * @param a_frame the alpha part passed to Init.
+   * @return true if the video is drawn opaque.
+   */
+  static bool IsOpaque(const std::array<float, 4> &a_frame) {
+    return a_frame[2] == 0.f || a_frame[3] == 0.f;
+  }
   VideoShader() = default;
   virtual ~VideoShader() = default;
 
