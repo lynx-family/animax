@@ -18,7 +18,7 @@ bool AudioAsset::IsValid() { return is_valid_; }
 int64_t AudioAsset::GetMemoryUsageBytes() const {
   return sizeof(AudioAsset) + model_.id.capacity() +
          model_.dir_name.capacity() + model_.file_name.capacity() +
-         file_path_.capacity();
+         model_.sync_to.capacity() + file_path_.capacity();
 }
 
 }  // namespace animax
