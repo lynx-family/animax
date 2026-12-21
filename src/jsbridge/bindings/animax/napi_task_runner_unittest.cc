@@ -96,6 +96,27 @@ TEST_F(NapiTaskRunnerTest, RejectsPostAndReleasesTaskAfterRuntimeClose) {
   EXPECT_TRUE(weak_resource.expired());
 }
 
+TEST_F(NapiTaskRunnerTest, RejectsPostsAfterClosingAnActiveRunner) {
+  NapiTaskRunner runner{Napi::Env(env_)};
+  int calls = 0;
+  ASSERT_TRUE(runner.PostTask([&] { ++calls; }));
+  EXPECT_EQ(calls, 0);
+  Drain();
+  ASSERT_EQ(calls, 1);
+
+  CloseRuntime();
+  Drain();
+  auto resource = std::make_shared<int>(42);
+  std::weak_ptr<int> weak_resource = resource;
+  EXPECT_FALSE(runner.PostTask([&, resource = std::move(resource)] {
+    ++calls;
+    ADD_FAILURE() << "Closed runner executed task with resource " << *resource;
+  }));
+  EXPECT_TRUE(weak_resource.expired());
+  Drain();
+  EXPECT_EQ(calls, 1);
+}
+
 }  // namespace
 }  // namespace animax
 }  // namespace lynx
