@@ -64,13 +64,6 @@ void AlphaVideoLayer::AttachAssetOnce() {
   DCHECK(video_shader_);
   int32_t video_width = video_asset_->GetVideoWidth();
   int32_t video_height = video_asset_->GetVideoHeight();
-  EventWarningChecker::CheckIllegalAlphaVideoSize(
-      video_width, video_height,
-      [this](EventWarning warning, const std::string& warning_msg) {
-        if (auto listener = weak_listener_.lock()) {
-          listener->OnLayerWarning(warning, warning_msg);
-        }
-      });
 
   std::array<float, 4> rgb_frame{
       float(video_asset_->GetRgbX()) / video_width,
@@ -82,6 +75,32 @@ void AlphaVideoLayer::AttachAssetOnce() {
       float(video_asset_->GetAlphaY()) / video_height,
       float(video_asset_->GetAlphaWidth()) / video_width,
       float(video_asset_->GetAlphaHeight()) / video_height};
+  // An opaque video has an rgb region and no alpha region, and skips the
+  // 16-pixel size check. Any other video keeps that check, including one left
+  // with both regions empty because they were not recovered.
+  const bool opaque = video_asset_->GetRgbWidth() > 0 &&
+                      video_asset_->GetRgbHeight() > 0 &&
+                      VideoShader::IsOpaque(a_frame);
+  const auto make_warning_handler =
+      [this]() -> EventWarningChecker::WarningHandler {
+    return [this](EventWarning warning, const std::string& warning_msg) {
+      if (auto listener = weak_listener_.lock()) {
+        listener->OnLayerWarning(warning, warning_msg);
+      }
+    };
+  };
+  if (!opaque) {
+    EventWarningChecker::CheckIllegalAlphaVideoSize(video_width, video_height,
+                                                    make_warning_handler());
+  }
+  // Only opaque videos have a recommended duration. Check it once per layer: a
+  // downsample change attaches the asset again.
+  if (opaque && !has_checked_duration_) {
+    has_checked_duration_ = true;
+    EventWarningChecker::CheckVideoDurationOverLimit(
+        video_asset_->GetFrameCount(), video_asset_->GetFrameRate(),
+        make_warning_handler());
+  }
   int32_t composite_texture_width = video_asset_->GetRgbWidth();
   int32_t composite_texture_height = video_asset_->GetRgbHeight();
 

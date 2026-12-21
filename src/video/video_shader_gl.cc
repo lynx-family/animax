@@ -61,6 +61,11 @@ void VideoShaderGL::InitProgram() {
   if (a_frame_location >= 0) {
     glUniform4fv(a_frame_location, 1, a_frame_.data());
   }
+
+  GLint opaque_location = glGetUniformLocation(program_, "opaque");
+  if (opaque_location >= 0) {
+    glUniform1i(opaque_location, IsOpaque(a_frame_));
+  }
 }
 
 void VideoShaderGL::InitFramebuffer() {

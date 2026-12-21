@@ -245,10 +245,49 @@ TEST(VideoAssetTest, RejectsInvalidRegionsWithoutReplacingThePreparedModel) {
     EXPECT_EQ(kAFrame, model.a_frame);
   }
   auto model = asset->Model();
-  model.a_frame = {};
+  model.a_frame = {0, 1, 1, 1080};
   model.id = "replacement";
   EXPECT_EQ(kInvalidRawData, asset->SetPreparedModel(model).code);
   EXPECT_EQ(kId, asset->Model().id);
   EXPECT_EQ(kAFrame, asset->Model().a_frame);
+  EXPECT_TRUE(asset->IsValid());
+}
+
+TEST(VideoAssetTest, ResolvesAnRgbRegionWithoutAlphaAsWritten) {
+  auto asset = CreateTestVideoAsset();
+  asset->LoadLocal(kURL);
+  // An alpha region with zero width or height is empty: the video is drawn
+  // opaque, so the region is kept as written instead of being recovered.
+  const std::array<int32_t, 4> empty_alpha_regions[] = {
+      {}, {0, 0, 0, 1080}, {0, 0, 1920, 0}, {960, 540, 0, 0}};
+  for (const auto& region : empty_alpha_regions) {
+    VideoAssetModel model{kRgbFrame, region, kId, kDirName, kFileName};
+    EXPECT_EQ(kSuccess, asset->ResolvePreparedModel(&model).code);
+    EXPECT_EQ(kRgbFrame, model.rgb_frame);
+    EXPECT_EQ(region, model.a_frame);
+  }
+
+  // A nonempty alpha region still has to fit the video, and an alpha region
+  // needs an rgb region.
+  const VideoAssetModel invalid_models[] = {
+      {kRgbFrame, {0, 1, 1, 1080}, kId, kDirName, kFileName},
+      {kRgbFrame, {0, 0, -1, 1080}, kId, kDirName, kFileName},
+      {{0, 0, 1921, 1080}, {}, kId, kDirName, kFileName},
+      {{}, kAFrame, kId, kDirName, kFileName},
+      {{}, {960, 540, 0, 0}, kId, kDirName, kFileName},
+  };
+  for (const auto& invalid : invalid_models) {
+    auto model = invalid;
+    EXPECT_EQ(kInvalidRawData, asset->ResolvePreparedModel(&model).code);
+    EXPECT_EQ(invalid.rgb_frame, model.rgb_frame);
+    EXPECT_EQ(invalid.a_frame, model.a_frame);
+  }
+
+  VideoAssetModel replacement{
+      {0, 0, 960, 540}, {}, "replacement", kDirName, kFileName};
+  ASSERT_EQ(kSuccess, asset->SetPreparedModel(replacement).code);
+  EXPECT_EQ(replacement.rgb_frame, asset->Model().rgb_frame);
+  EXPECT_EQ(replacement.a_frame, asset->Model().a_frame);
+  EXPECT_EQ("replacement", asset->Model().id);
   EXPECT_TRUE(asset->IsValid());
 }

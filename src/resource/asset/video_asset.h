@@ -140,8 +140,10 @@ class VideoAsset : public BaseAsset<VideoAsset>,
    */
   void ResetModel(VideoAssetModel info);
 
-  // Validates slot geometry against prepared video data. Both empty regions
-  // recover the legacy side-by-side layout. Failure leaves the model unchanged.
+  // Validates slot geometry against prepared video data. Two all-zero regions
+  // recover the legacy side-by-side layout. An rgb region with an alpha region
+  // of zero width or height describes a video drawn opaque and is kept as
+  // written. Failure leaves the model unchanged.
   ANIMAX_EXPORT LoaderError ResolvePreparedModel(VideoAssetModel* model) const;
 
   // Rebinds an exclusively owned prepared asset without clearing its media

@@ -92,7 +92,12 @@ LoaderError VideoAsset::ResolvePreparedModel(VideoAssetModel* model) const {
            static_cast<int64_t>(region[0]) + region[2] <= video_width_ &&
            static_cast<int64_t>(region[1]) + region[3] <= video_height_;
   };
-  if (!valid_region(resolved.rgb_frame) || !valid_region(resolved.a_frame)) {
+  // An alpha region with zero width or height carries no alpha: the video is
+  // drawn opaque, as VideoShader::IsOpaque decides, and the region is kept as
+  // written.
+  const bool has_alpha = resolved.a_frame[2] != 0 && resolved.a_frame[3] != 0;
+  if (!valid_region(resolved.rgb_frame) ||
+      (has_alpha && !valid_region(resolved.a_frame))) {
     return {kInvalidRawData,
             "Video regions exceed the prepared video dimensions"};
   }

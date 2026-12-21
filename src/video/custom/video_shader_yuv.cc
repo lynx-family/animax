@@ -63,6 +63,7 @@ uniform sampler2D textureU;
 uniform sampler2D textureV;
 uniform vec4 rgbFrame;
 uniform vec4 aFrame;
+uniform bool opaque;
 
 const mat3 YUV_TO_RGB_MATRIX = mat3(
     1.1643835616,  0.0000000000,  1.7927410714,
@@ -95,12 +96,14 @@ void main() {
     float u = texture(textureU, rgbCoord).r;
     float v = texture(textureV, rgbCoord).r;
 
-    float ay = texture(textureY, alphaCoord).r;
-    float au = texture(textureU, alphaCoord).r;
-    float av = texture(textureV, alphaCoord).r;
-
     vec3 rgbColor = yuvToRgb(y, u, v);
-    float alpha = yuvToR(ay, au, av);
+    float alpha = 1.0;
+    if (!opaque) {
+        float ay = texture(textureY, alphaCoord).r;
+        float au = texture(textureU, alphaCoord).r;
+        float av = texture(textureV, alphaCoord).r;
+        alpha = yuvToR(ay, au, av);
+    }
 
     fragColor = vec4(min(rgbColor, vec3(alpha)), alpha);
 }
@@ -189,6 +192,18 @@ bool VideoShaderYUV::UpdateTexturesFromYuvFrame(
     }
   }
 
+  // YUVFrameInfo stores each plane without row padding. Read the rows with an
+  // alignment of 1 and no row length: with the default alignment of 4, a plane
+  // whose row size is not a multiple of 4 is uploaded skewed, each row further
+  // than the one before, and so is any plane with a row length left by another
+  // user of the context.
+  GLint unpack_alignment = 4;
+  GLint unpack_row_length = 0;
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack_alignment);
+  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &unpack_row_length);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+
   bool success = true;
   for (int ch = 0; ch < YUVFrameInfo::kYUVChannels; ch++) {
     if (textures_[ch] == 0) {
@@ -214,6 +229,8 @@ bool VideoShaderYUV::UpdateTexturesFromYuvFrame(
     }
   }
 
+  glPixelStorei(GL_UNPACK_ALIGNMENT, unpack_alignment);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, unpack_row_length);
   return success;
 }
 

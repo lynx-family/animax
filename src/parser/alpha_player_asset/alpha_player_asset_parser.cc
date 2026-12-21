@@ -39,8 +39,13 @@ bool ParseRect(std::array<int32_t, 4> &rect, const rapidjson::Value &value) {
   return (4 == index);
 }
 
+// Reads a region of four non-negative integers. A region is either all zero
+// or has a positive width and height. With allow_empty_size, a region of zero
+// width or height is read as well: an alpha region like this carries no alpha,
+// as VideoShader::IsOpaque decides.
 bool ParseConfigRect(std::array<int32_t, 4> &rect,
-                     const rapidjson::Value &value) {
+                     const rapidjson::Value &value,
+                     bool allow_empty_size = false) {
   if (!value.IsArray() || value.Size() != rect.size()) {
     return false;
   }
@@ -50,7 +55,8 @@ bool ParseConfigRect(std::array<int32_t, 4> &rect,
     }
     rect[index] = value[index].GetInt();
   }
-  return rect == std::array<int32_t, 4>{} || (rect[2] > 0 && rect[3] > 0);
+  return allow_empty_size || rect == std::array<int32_t, 4>{} ||
+         (rect[2] > 0 && rect[3] > 0);
 }
 
 void AddVideoAsset(const std::shared_ptr<lynx::animax::CompositionModel> &model,
@@ -295,14 +301,17 @@ std::shared_ptr<const AlphaPlayerConfig> AlphaPlayerAssetParser::ParseConfig(
   }
   const auto alpha_frame = asset.FindMember("aFrame");
   if (alpha_frame != asset.MemberEnd() &&
-      !ParseConfigRect(result->alpha_frame, alpha_frame->value)) {
+      !ParseConfigRect(result->alpha_frame, alpha_frame->value, true)) {
     return nullptr;
   }
   // VideoAsset only recovers the side-by-side layout when both regions are
-  // entirely zero. Nonzero regions use x, y, width, height; validating them
-  // against the video also requires its dimensions, which are unavailable here.
-  if ((result->rgb_frame == std::array<int32_t, 4>{}) !=
-      (result->alpha_frame == std::array<int32_t, 4>{})) {
+  // entirely zero. An rgb region with an alpha region of zero width or height
+  // describes a video drawn opaque, and the alpha region is kept as written;
+  // an alpha region needs an rgb region. Nonzero regions use x, y, width,
+  // height; validating them against the video also requires its dimensions,
+  // which are unavailable here.
+  if (result->rgb_frame == std::array<int32_t, 4>{} &&
+      result->alpha_frame != std::array<int32_t, 4>{}) {
     return nullptr;
   }
   return result;

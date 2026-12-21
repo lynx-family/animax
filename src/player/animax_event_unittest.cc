@@ -36,6 +36,8 @@ TEST_F(AnimaxEventTest, StringifyEventWarning) {
                "kTextLayerFontInvalid");
   EXPECT_STREQ(StringifyEventWarning(EventWarning::kAssetLoadFailed),
                "kAssetLoadFailed");
+  EXPECT_STREQ(StringifyEventWarning(EventWarning::kVideoDurationOverLimit),
+               "kVideoDurationOverLimit");
 }
 
 TEST_F(AnimaxEventTest, EventParamValueBasic) {
