@@ -32,6 +32,10 @@ public class DeviceUtil {
   private static final String sSettingDisablePlaybackOnAssetLoadFailure =
       "ANIMAX_DISABLE_PLAYBACK_ON_ASSET_LOAD_FAILURE";
   private static final String sSettingDisableByteVC1Decoder = "ANIMAX_DISABLE_BYTEVC1_DECODER";
+  // A list of lower-case device models, or the string "1"/"true" to enable it on every device that
+  // receives the setting.
+  private static final String sSettingSkipRedundantMakeCurrent =
+      "ANIMAX_SKIP_REDUNDANT_MAKE_CURRENT";
 
   // Vulkan opt-in switch (string "1"/"true" to enable globally). Per-device control is
   // handled by the blocklist below.
@@ -75,6 +79,23 @@ public class DeviceUtil {
   public static boolean enableDownsampleVideo(@NonNull BaseAbility ability) {
     final String value = getStringFromExternalEnv(sSettingEnableDownsampleVideo, ability);
     return isPositiveConfigValue(value);
+  }
+
+  /**
+   * On some devices AnimaX can deadlock while it calls eglMakeCurrent for every frame: libEGL holds
+   * its display-wide lock during the call, and the driver may wait for a free buffer that is only
+   * released after a vendor thread gets the same lock. When the setting is on, the GL surface skips
+   * eglMakeCurrent if it is already current, and every player, whatever its backend, takes a GPU
+   * thread from the pool so that players do not switch surfaces on a shared thread. Players beyond
+   * the pool limit, and all players on Huawei devices, still share threads and can still hit the
+   * deadlock.
+   *
+   * A composition can only be used on one GPU thread: its GL textures belong to the thread that
+   * uploaded them, and its model is not thread-safe. Do not turn the setting on in a host that sets
+   * one AnimaXComposition to several players.
+   */
+  public static boolean shouldSkipRedundantMakeCurrent(@NonNull BaseAbility ability) {
+    return isInSettingList(sSettingSkipRedundantMakeCurrent, ability);
   }
 
   /**

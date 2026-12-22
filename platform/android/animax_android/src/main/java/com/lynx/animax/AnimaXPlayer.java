@@ -70,6 +70,8 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   private Backend mRenderIntent = Backend.GL;
 
   private boolean mIsPlatformSurfaceInitiallyInvalid = false;
+  // Read once when the player is created. Its GPU thread and its surface must use the same value.
+  private boolean mSkipRedundantMakeCurrent = false;
 
   private CleanupReference mCleanUpReference = null;
   private CleanupOnUiThread mCleanupOnUiThread = null;
@@ -162,7 +164,10 @@ public class AnimaXPlayer implements IAnimaXPlayer {
       mResourceLoadInfo = new AnimaXResourceLoadInfo(monitor::reportResourceLoad);
     }
     mResourceLoaderHolder = new AnimaXResourceLoaderHolder(resourceFactory, mResourceLoadInfo);
-    mPtr = nativeCreate(mResourceLoaderHolder.getNativePtr(), mAnimaXContext);
+    mSkipRedundantMakeCurrent = DeviceUtil.shouldSkipRedundantMakeCurrent(mAbility);
+    // Huawei is excluded for the same reason as in AnimaXContext.Builder#multiThreadAccelerate.
+    mPtr = nativeCreate(mResourceLoaderHolder.getNativePtr(), mAnimaXContext,
+        mSkipRedundantMakeCurrent && !DeviceUtil.isHuaWei());
     mCleanupOnUiThread = new CleanupOnUiThread(mPtr);
     mCleanUpReference = new CleanupReference(this, mCleanupOnUiThread, true);
 
@@ -249,7 +254,7 @@ public class AnimaXPlayer implements IAnimaXPlayer {
     }
     updateSurfaceProperties(surfaceDrawable);
     mAbility.getMonitorDelegate().setSurfaceDrawable(surfaceDrawable);
-    nativeCreateAnimaXSurface(mPtr, surfaceDrawable);
+    nativeCreateAnimaXSurface(mPtr, surfaceDrawable, mSkipRedundantMakeCurrent);
   }
 
   @Override
@@ -830,9 +835,11 @@ public class AnimaXPlayer implements IAnimaXPlayer {
 
   private native void nativeGetMetricsAsync(long player, AnimaXMetricsCallback callback);
 
-  private native long nativeCreate(long loader, AnimaXContext context);
+  private native long nativeCreate(
+      long loader, AnimaXContext context, boolean forceMultiThreadAccelerate);
 
-  private native void nativeCreateAnimaXSurface(long player, AnimaXSurfaceDrawable surfaceDrawable);
+  private native void nativeCreateAnimaXSurface(
+      long player, AnimaXSurfaceDrawable surfaceDrawable, boolean skipRedundantMakeCurrent);
 
   private native void nativeUpdateAnimaXSurface(long player, AnimaXSurfaceDrawable surfaceDrawable);
 
