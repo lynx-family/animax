@@ -180,10 +180,24 @@ void ValueAnimator::Rerender() {
 }
 
 double ValueAnimator::GetProgress() const {
+  double frame = current_frame_;
+#if defined(OS_LINUX) || defined(OS_OSX)
+  // Desktop hosts may report whole microseconds in nanosecond units.
+  constexpr double kFrameSamplingToleranceNs = 1000.0;
+  // Snap only the rendered progress. Keep the clock and frame events untouched.
+  const double nearest = std::round(frame);
+  const double speed = speed_ == 0.0 ? 1.0 : std::abs(speed_);
+  const double tolerance =
+      speed * frame_rate_ * kFrameSamplingToleranceNs / kSecondNs;
+  if (nearest > start_frame_ && nearest < end_frame_ &&
+      std::abs(frame - nearest) < tolerance) {
+    frame = nearest;
+  }
+#endif
   return (auto_reverse_ && (current_loop_count_ & 1))
-             ? (end_frame_ - (current_frame_ - start_frame_)) /
+             ? (end_frame_ - (frame - start_frame_)) /
                    (origin_end_frame_ - origin_start_frame_)
-             : (current_frame_ - origin_start_frame_) /
+             : (frame - origin_start_frame_) /
                    (origin_end_frame_ - origin_start_frame_);
 }
 

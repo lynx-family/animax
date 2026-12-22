@@ -55,7 +55,9 @@ class RecordingValueAnimatorListener final : public ValueAnimatorListener {
   void OnStart() override {}
   void OnResume() override {}
   void OnPause() override {}
-  void OnProgress(double, double) override {
+  void OnProgress(double progress, double frame) override {
+    progress_ = progress;
+    frame_ = frame;
     ++progress_count_;
     if (auto callback = std::exchange(next_progress_callback_, {})) {
       callback();
@@ -67,12 +69,16 @@ class RecordingValueAnimatorListener final : public ValueAnimatorListener {
   void OnWarning(EventWarning, const std::string&) override {}
   void OnRerender() override {}
 
+  double progress() const { return progress_; }
+  double frame() const { return frame_; }
   size_t progress_count() const { return progress_count_; }
   void SetNextProgressCallback(std::function<void()> callback) {
     next_progress_callback_ = std::move(callback);
   }
 
  private:
+  double progress_ = 0.0;
+  double frame_ = 0.0;
   size_t progress_count_ = 0;
   std::function<void()> next_progress_callback_;
 };
@@ -100,6 +106,67 @@ class ValueAnimatorTest : public testing::Test {
   std::shared_ptr<RecordingValueAnimatorListener> listener_;
   std::shared_ptr<ValueAnimator> animator_;
 };
+
+TEST_F(ValueAnimatorTest, SamplesTruncatedMicrosecondsAtFrameBoundaries) {
+  constexpr float kEndFrame = 299.99f;
+  animator_->SetOriginFrameProperty(0.0, kEndFrame, 30.0);
+  animator_->Start();
+
+  for (int64_t i = 0; i < 300; ++i) {
+    SCOPED_TRACE(i);
+    vsync_monitor_->Fire(i * 1000000 / 30 * 1000);
+    ASSERT_EQ(static_cast<size_t>(i + 1), listener_->progress_count());
+    // A single ULP below this inclusive start would select the previous layer.
+    ASSERT_EQ(static_cast<float>(i) / kEndFrame,
+              static_cast<float>(listener_->progress()));
+  }
+}
+
+TEST_F(ValueAnimatorTest, CorrectsProgressWithoutChangingTheClock) {
+  animator_->Start();
+  vsync_monitor_->Fire(0);
+  vsync_monitor_->Fire(33333000);
+  EXPECT_DOUBLE_EQ(0.99999, listener_->frame());
+  EXPECT_DOUBLE_EQ(1.0 / 1000, listener_->progress());
+
+  // Fixed 33333 us increments eventually drift outside the tolerance.
+  vsync_monitor_->Fire(133332000);
+  EXPECT_DOUBLE_EQ(3.99996, listener_->frame());
+  EXPECT_DOUBLE_EQ(3.99996 / 1000, listener_->progress());
+}
+
+TEST_F(ValueAnimatorTest, NearBoundarySeekKeepsRawFrameAcrossResume) {
+  animator_->SeekToFrame(0.99999);
+  EXPECT_DOUBLE_EQ(0.99999, listener_->frame());
+  EXPECT_DOUBLE_EQ(1.0 / 1000, listener_->progress());
+  animator_->Resume();
+  vsync_monitor_->Fire(0);
+  animator_->SetSpeed(0.0);
+  vsync_monitor_->Fire(33333000);
+  EXPECT_DOUBLE_EQ(0.99999, listener_->frame());
+  EXPECT_DOUBLE_EQ(1.0 / 1000, listener_->progress());
+}
+
+TEST_F(ValueAnimatorTest, DoesNotSnapToSegmentEnd) {
+  animator_->SetPlaySegments(0.0, 1.0);
+  animator_->Start();
+  vsync_monitor_->Fire(0);
+  vsync_monitor_->Fire(33333000);
+  EXPECT_DOUBLE_EQ(0.99999 / 1000, listener_->progress());
+  EXPECT_TRUE(animator_->IsAnimating());
+}
+
+TEST_F(ValueAnimatorTest, ScalesProgressToleranceForReversePlayback) {
+  animator_->SetMaxFrameRate(120.0);
+  animator_->SetOriginFrameProperty(10.0, 110.0, 30.0);
+  animator_->SeekToFrame(10.0);
+  animator_->SetSpeed(-2.0);
+  animator_->Start();
+  vsync_monitor_->Fire(0);
+  vsync_monitor_->Fire(16666000);
+  EXPECT_DOUBLE_EQ(19.00004, listener_->frame());
+  EXPECT_DOUBLE_EQ(0.09, listener_->progress());
+}
 
 TEST_F(ValueAnimatorTest, LimitsSteady120HzVSyncTo30Fps) {
   animator_->SetMaxFrameRate(30.0);
