@@ -78,8 +78,8 @@ static void ConvertEventParamMapToJavaOnlyMap(
 }
 }  // namespace
 
-static jlong Create(JNIEnv* env, jobject jcaller, jlong loader,
-                    jobject context) {
+static jlong Create(JNIEnv* env, jobject jcaller, jlong loader, jobject context,
+                    jboolean force_multi_thread_accelerate) {
   using lynx::animax::AnimaXPlayer;
   using lynx::animax::Event;
   using lynx::animax::EventParamMap;
@@ -91,7 +91,8 @@ static jlong Create(JNIEnv* env, jobject jcaller, jlong loader,
 
   lynx::animax::AnimaXPlayerBuilder builder;
   builder.SetScale(animax_context.GetDeviceDensity())
-      .EnableMultiThreadAccelerate(animax_context.MultiThreadAccelerate())
+      .EnableMultiThreadAccelerate(animax_context.MultiThreadAccelerate() ||
+                                   force_multi_thread_accelerate)
       .DisablePlaybackOnAssetLoadFailure(
           animax_context.DisablePlaybackOnAssetLoadFailure())
       .SetAbility(android_ability);
@@ -163,7 +164,8 @@ std::optional<lynx::animax::AnimaXSurfaceDrawableAndroid> ObtainSurfaceDrawable(
 }  // namespace
 
 static void CreateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
-                                jobject java_surface_drawable) {
+                                jobject java_surface_drawable,
+                                jboolean skip_redundant_make_current) {
   ANIMAX_LOGI("CreateAnimaXSurface");
   auto player_ptr = GetAnimaXPlayerSharedPtr(player);
   if (!player_ptr) {
@@ -174,7 +176,9 @@ static void CreateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
       [weak_java_surface_drawable =
            lynx::base::android::ScopedWeakGlobalJavaRef<jobject>{
                env, java_surface_drawable},
-       weak_player = player_ptr->weak_from_this()]()
+       weak_player = player_ptr->weak_from_this(),
+       skip_redundant_make_current =
+           static_cast<bool>(skip_redundant_make_current)]()
           -> std::unique_ptr<lynx::animax::AnimaXSurface> {
         auto player = weak_player.lock();
         if (!player) {
@@ -189,7 +193,7 @@ static void CreateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
         player->MarkPlatformSurfaceAsInvalid(
             surface_drawable.IsPlatformSurfaceInitiallyInvalid());
         return lynx::animax::AnimaXSurfaceAndroid::Make(
-            std::move(surface_drawable));
+            std::move(surface_drawable), skip_redundant_make_current);
       });
 }
 
