@@ -34,6 +34,11 @@ class AnimaXEGLSurface {
 
   bool MakeCurrent();
 
+  // Same as MakeCurrent(), but does not call eglMakeCurrent when this surface
+  // is already current on the calling thread. The full call is used again after
+  // a failed swap, so at most one frame is drawn to an abandoned window.
+  bool EnsureCurrent();
+
   GLuint Framebuffer() {
     // EGLSurface's framebuffer is always the default framebuffer.
     return 0;
@@ -45,6 +50,7 @@ class AnimaXEGLSurface {
   void Invalidate();
   EGLDisplay display_ = EGL_NO_DISPLAY;
   EGLSurface surface_ = EGL_NO_SURFACE;
+  bool last_swap_succeeded_ = true;
 };
 
 }  // namespace animax
