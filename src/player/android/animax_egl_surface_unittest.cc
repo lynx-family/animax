@@ -4,7 +4,12 @@
 
 #include "src/player/android/animax_egl_surface.h"
 
+#include "base/include/platform/android/jni_utils.h"
+#include "base/include/platform/android/scoped_java_ref.h"
 #include "gtest/gtest.h"
+#include "src/base/gl/android/egl_util.h"
+#include "src/base/thread/thread_assert.h"
+#include "src/player/android/android_native_window.h"
 using namespace lynx::animax;
 
 namespace {
@@ -15,20 +20,70 @@ void CheckAnimaXEGLSurfaceInvalid(AnimaXEGLSurface& surface) {
   EXPECT_EQ(0, surface.Framebuffer());
   // These operations should be noop.
   surface.MakeCurrent();
+  EXPECT_FALSE(surface.EnsureCurrent());
   surface.Flush();
   surface.Destroy();
   EXPECT_FALSE(surface.Valid());
   EXPECT_FALSE(surface);
 }
 
+// A window whose buffers go to a SurfaceTexture that is never consumed.
+class TestWindow {
+ public:
+  TestWindow() {
+    JNIEnv* env = lynx::base::android::AttachCurrentThread();
+    LocalRef<jclass> texture_class{
+        env, env->FindClass("android/graphics/SurfaceTexture")};
+    surface_texture_ = LocalRef<jobject>{
+        env, env->NewObject(
+                 texture_class.Get(),
+                 env->GetMethodID(texture_class.Get(), "<init>", "(I)V"), 0)};
+    LocalRef<jclass> surface_class{env, env->FindClass("android/view/Surface")};
+    surface_ = LocalRef<jobject>{
+        env,
+        env->NewObject(surface_class.Get(),
+                       env->GetMethodID(surface_class.Get(), "<init>",
+                                        "(Landroid/graphics/SurfaceTexture;)V"),
+                       surface_texture_.Get())};
+    window_ = AndroidNativeWindow{surface_.Get(), 8, 8};
+  }
+
+  ANativeWindow* Get() { return window_; }
+
+ private:
+  template <typename T>
+  using LocalRef = lynx::base::android::ScopedLocalJavaRef<T>;
+
+  LocalRef<jobject> surface_texture_;
+  LocalRef<jobject> surface_;
+  AndroidNativeWindow window_;
+};
+
+class AnimaXEGLSurfaceTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    previous_thread_type_ = ThreadAssert::GetCurrent();
+    ThreadAssert::Init(ThreadAssert::Type::kGPU);
+    ASSERT_TRUE(AnimaXEGLContext::Instance().MakeCurrent());
+  }
+
+  void TearDown() override {
+    AnimaXEGLContext::Instance().ReleaseCurrent();
+    ThreadAssert::Init(previous_thread_type_);
+  }
+
+ private:
+  ThreadAssert::Type previous_thread_type_ = ThreadAssert::Type::kUnknown;
+};
+
 }  // namespace
 
-TEST(AnimaXEGLSurface, DefaultConstructor) {
+TEST_F(AnimaXEGLSurfaceTest, DefaultConstructor) {
   auto surface = AnimaXEGLSurface{};
   CheckAnimaXEGLSurfaceInvalid(surface);
 }
 
-TEST(AnimaXEGLSurface, MoveOperations) {
+TEST_F(AnimaXEGLSurfaceTest, MoveOperations) {
   auto surface1 = AnimaXEGLSurface{};
   auto surface2 = AnimaXEGLSurface{};
   surface1 = std::move(surface2);
@@ -36,4 +91,39 @@ TEST(AnimaXEGLSurface, MoveOperations) {
   CheckAnimaXEGLSurfaceInvalid(surface1);
   CheckAnimaXEGLSurfaceInvalid(surface2);
   CheckAnimaXEGLSurfaceInvalid(surface3);
+}
+
+TEST_F(AnimaXEGLSurfaceTest, EnsureCurrentSkipsMakeCurrentUntilSwapFails) {
+  TestWindow window;
+  AnimaXEGLSurface surface{window.Get(), GetEGLConfigRGBA8()};
+  ASSERT_TRUE(surface.Valid());
+  ASSERT_TRUE(surface.EnsureCurrent());
+  const EGLSurface egl_surface = eglGetCurrentSurface(EGL_DRAW);
+  ASSERT_NE(egl_surface, EGL_NO_SURFACE);
+  surface.Flush();
+
+  // A destroyed surface stays current on this thread, but eglMakeCurrent no
+  // longer accepts it. EnsureCurrent() can only succeed without calling it.
+  ASSERT_TRUE(eglDestroySurface(GetEGLDefaultDisplay(), egl_surface));
+  EXPECT_FALSE(surface.MakeCurrent());
+  EXPECT_TRUE(surface.EnsureCurrent());
+
+  // The failed swap brings the full check back.
+  surface.Flush();
+  EXPECT_FALSE(surface.EnsureCurrent());
+}
+
+TEST_F(AnimaXEGLSurfaceTest, EnsureCurrentSwitchesBetweenSurfaces) {
+  TestWindow window1;
+  TestWindow window2;
+  AnimaXEGLSurface surface1{window1.Get(), GetEGLConfigRGBA8()};
+  AnimaXEGLSurface surface2{window2.Get(), GetEGLConfigRGBA8()};
+
+  ASSERT_TRUE(surface1.EnsureCurrent());
+  const EGLSurface egl_surface1 = eglGetCurrentSurface(EGL_DRAW);
+  ASSERT_TRUE(surface2.EnsureCurrent());
+  EXPECT_NE(eglGetCurrentSurface(EGL_DRAW), egl_surface1);
+  ASSERT_TRUE(surface1.EnsureCurrent());
+  EXPECT_EQ(eglGetCurrentSurface(EGL_DRAW), egl_surface1);
+  EXPECT_EQ(eglGetCurrentSurface(EGL_READ), egl_surface1);
 }
