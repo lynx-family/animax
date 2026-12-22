@@ -17,8 +17,11 @@ namespace lynx {
 namespace animax {
 class AnimaXSurfaceAndroid : public AnimaXSurface {
  public:
+  // |skip_redundant_make_current| only affects the GL backend, see
+  // AnimaXEGLSurface::EnsureCurrent().
   static std::unique_ptr<AnimaXSurface> Make(
-      AnimaXSurfaceDrawableAndroid surface_drawable);
+      AnimaXSurfaceDrawableAndroid surface_drawable,
+      bool skip_redundant_make_current);
 
   struct SurfaceDrawableDescription {
     // Desired dimensions to resize the Surface to, in pixels.

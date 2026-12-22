@@ -19,7 +19,9 @@ AnimaXEGLSurface::AnimaXEGLSurface(ANativeWindow* window, EGLConfig config)
 }
 
 AnimaXEGLSurface::AnimaXEGLSurface(AnimaXEGLSurface&& other)
-    : display_{other.display_}, surface_{other.surface_} {
+    : display_{other.display_},
+      surface_{other.surface_},
+      last_swap_succeeded_{other.last_swap_succeeded_} {
   other.Invalidate();
 }
 
@@ -27,6 +29,7 @@ AnimaXEGLSurface& AnimaXEGLSurface::operator=(AnimaXEGLSurface&& other) {
   Destroy();
   display_ = other.display_;
   surface_ = other.surface_;
+  last_swap_succeeded_ = other.last_swap_succeeded_;
   other.Invalidate();
   return *this;
 }
@@ -57,10 +60,21 @@ bool AnimaXEGLSurface::MakeCurrent() {
   return AnimaXEGLContext::Instance().MakeCurrent(surface_, surface_);
 }
 
+bool AnimaXEGLSurface::EnsureCurrent() {
+  if (Valid() && last_swap_succeeded_ &&
+      AnimaXEGLContext::Instance().IsCurrent() &&
+      eglGetCurrentSurface(EGL_DRAW) == surface_ &&
+      eglGetCurrentSurface(EGL_READ) == surface_) {
+    return true;
+  }
+  return MakeCurrent();
+}
+
 void AnimaXEGLSurface::Flush() {
   glFlush();  // Avoid the overflow of the command buffer caused by excessive
               // drawing commands on certain devices.
-  if (eglSwapBuffers(display_, surface_) != EGL_TRUE) {
+  last_swap_succeeded_ = eglSwapBuffers(display_, surface_) == EGL_TRUE;
+  if (!last_swap_succeeded_) {
     EGLint error = eglGetError();
     ANIMAX_LOGE("Failed to swap egl buffers, error: "
                 << error << ", this: " << this << ", surface: " << surface_);

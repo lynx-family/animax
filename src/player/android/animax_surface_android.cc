@@ -33,10 +33,12 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
  public:
   AnimaXSurfaceAndroidGL(
       std::unique_ptr<animax::SurfaceTextureAndroid> surface_texture,
-      AndroidNativeWindow window, const SurfaceDrawableDescription& desc)
+      AndroidNativeWindow window, const SurfaceDrawableDescription& desc,
+      bool skip_redundant_make_current)
       : AnimaXSurfaceAndroid(desc.width, desc.height),
         surface_texture_{std::move(surface_texture)},
-        window_{std::move(window)} {
+        window_{std::move(window)},
+        skip_redundant_make_current_{skip_redundant_make_current} {
     CreateDrawSurface(desc);
     DCHECK(AnimaXEGLContext::Instance().IsCurrent());
   }
@@ -47,7 +49,8 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
   }
 
   void Flush() override {
-    if (egl_surface_.MakeCurrent()) {
+    if (skip_redundant_make_current_ ? egl_surface_.EnsureCurrent()
+                                     : egl_surface_.MakeCurrent()) {
       ANIMAX_TRACE_EVENT_BEGIN(kFlushFrame);
       draw_surface_->Flush();
       ANIMAX_TRACE_EVENT_END();
@@ -88,6 +91,7 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
   }
   std::unique_ptr<animax::SurfaceTextureAndroid> surface_texture_{};
   AndroidNativeWindow window_{};
+  const bool skip_redundant_make_current_;
   AnimaXEGLSurface egl_surface_{};
   std::unique_ptr<Surface> draw_surface_{};
 };
@@ -315,7 +319,8 @@ AnimaXSurfaceAndroid::AnimaXSurfaceAndroid(float width, float height)
     : AnimaXSurface(width, height) {}
 
 std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
-    AnimaXSurfaceDrawableAndroid surface_drawable) {
+    AnimaXSurfaceDrawableAndroid surface_drawable,
+    bool skip_redundant_make_current) {
   if (!surface_drawable.HasValidDrawable()) {
     return nullptr;
   }
@@ -422,9 +427,9 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
         // set as current. This is crucial if it's the initial usage of an
         // EGLContext within the AnimaX_GPU thread.
         AnimaXEGLContext::Instance().MakeCurrent();
-        animax_surface.reset(
-            new AnimaXSurfaceAndroidGL{std::move(surface_texture),
-                                       std::move(android_native_window), desc});
+        animax_surface.reset(new AnimaXSurfaceAndroidGL{
+            std::move(surface_texture), std::move(android_native_window), desc,
+            skip_redundant_make_current});
       }
       break;
     }
