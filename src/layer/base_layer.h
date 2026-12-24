@@ -56,6 +56,11 @@ class BaseLayer : public Content,
   virtual void SetProgress(float progress);
   // Update audio from timeline state independently of visual bounds/clipping.
   virtual void UpdateAudio() {}
+  // Draw-only effects must not enlarge hit tests or layer queries.
+  virtual void GetDrawBounds(RectF& bounds, Matrix& parent_matrix,
+                             bool apply_parent, float composition_scale) {
+    GetBounds(bounds, parent_matrix, apply_parent);
+  }
   virtual void DrawLayer(Canvas& canvas, Matrix& matrix, int32_t alpha) = 0;
   BlurEffectModel* GetBlurEffect();
   DropShadowEffectModel* GetDropEffect();

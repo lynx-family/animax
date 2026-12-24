@@ -31,11 +31,9 @@ class VideoFrameCache final {
    */
   void Add(int32_t presentation_index, CVPixelBufferRef pixel_buffer);
   /**
-   * Whether cache contains frame of presentation_index.
-   * @param presentation_index index of VideoFrame.
-   * @return true if contains
+   * Borrow a cached frame without removing it, or return nullptr on a miss.
    */
-  bool Contains(int32_t presentation_index) const;
+  VideoFrame *Find(int32_t presentation_index);
   /**
    * Evict video frame and get its ownership.
    * After calling this, VideoFrameCache doesn't contain VideoFrame of

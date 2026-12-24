@@ -30,6 +30,7 @@ class VideoFrame final {
   VideoFrame &operator=(const VideoFrame &) = delete;
 
   id<MTLTexture> GetMTLTexture();
+  CVMetalTextureRef GetCVMetalTexture() const { return texture_ref_; }
 
  private:
   CVPixelBufferRef pixel_buffer_ = nullptr;
