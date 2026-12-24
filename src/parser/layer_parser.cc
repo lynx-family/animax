@@ -269,20 +269,11 @@ std::unique_ptr<LayerModel> LayerParser::Parse(rapidjson::Value& value,
       composition, ValueFactory::Make<Float>(0), ValueFactory::Make<Float>(0),
       nullptr, out_frame, Float::kMax));
 
-  if (auto_orient) {
-    if (!transform) {
-      transform = std::make_unique<AnimatableTransformModel>();
-    }
-    transform->SetAutoOrient(true);
-  }
-
-  if ((enable_3d || layer_type == LayerType::kCamera) && transform) {
-    transform->SetEnable3D(true);
-  }
-
-  if (layer_type == LayerType::kAudio && !transform) {
+  if (!transform) {
     transform = std::make_unique<AnimatableTransformModel>();
   }
+  transform->SetAutoOrient(auto_orient);
+  transform->SetEnable3D(enable_3d || layer_type == LayerType::kCamera);
 
   layer_model->Init(layer_name, layer_type, layer_id, parent_id, ref_id,
                     solid_width, solid_height, std::move(solid_color),

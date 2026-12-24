@@ -9,6 +9,7 @@
 
 #include "gtest/gtest.h"
 #include "src/animation/base_keyframe_animation.h"
+#include "src/animation/transform_keyframe_animation.h"
 #include "src/base/util/composition_frame_util.h"
 #include "src/model/animatable/animatable_transform_model.h"
 #include "src/model/layer_model.h"
@@ -234,6 +235,49 @@ TEST(CompositionParserTest, SkipsMalformedAndNonTextGradientTargets) {
   EXPECT_EQ(nullptr, large_count_layer_it->second->GetTextGradientModel());
   EXPECT_EQ(composition->GetPrecomps().end(),
             composition->GetPrecomps().find("missing"));
+}
+
+TEST(CompositionParserTest, MissingAlphaVideoTransformMatchesEmptyTransform) {
+  static constexpr const char* kLottie = R"({
+    "v":"4.8.0","fr":24,"ip":0,"op":97,"w":780,"h":660,
+    "layers":[
+      {"ty":1009,"refId":"video_0","ip":0,"op":97,"st":0,"sr":1},
+      {"ty":1009,"refId":"video_0","ip":0,"op":97,"st":0,"sr":1,"ks":{}}
+    ]
+  })";
+
+  auto composition = ParseComposition(kLottie);
+  ASSERT_NE(nullptr, composition);
+  ASSERT_EQ(2u, composition->GetLayers().size());
+  for (const auto& layer : composition->GetLayers()) {
+    auto* transform = layer->GetTransform();
+    ASSERT_NE(nullptr, transform);
+    auto animation = transform->CreateAnimation();
+    EXPECT_TRUE(animation->GetMatrix().IsIdentity());
+    EXPECT_EQ(nullptr, animation->GetOpacity());
+  }
+}
+
+TEST(CompositionParserTest, AppliesLayerFlagsWithoutTransform) {
+  static constexpr const char* kLottie = R"({
+    "fr":30,"ip":0,"op":60,"w":100,"h":100,
+    "layers":[
+      {"ind":1,"ty":4,"ddd":1,"ao":1},
+      {"ind":2,"ty":13}
+    ]
+  })";
+
+  auto composition = ParseComposition(kLottie);
+  ASSERT_NE(nullptr, composition);
+  const auto& layers = composition->GetLayers();
+  ASSERT_EQ(2u, layers.size());
+  auto* shape = layers[0]->GetTransform();
+  ASSERT_NE(nullptr, shape);
+  EXPECT_TRUE(shape->IsAutoOrient());
+  EXPECT_TRUE(shape->GetEnable3D());
+  auto* camera = layers[1]->GetTransform();
+  ASSERT_NE(nullptr, camera);
+  EXPECT_TRUE(camera->GetEnable3D());
 }
 
 TEST(CompositionParserTest, AnimatesSplitPositionZ) {
