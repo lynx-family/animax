@@ -15,62 +15,14 @@
 #include "src/resource/asset/font_asset.h"
 #include "src/resource/asset/image_asset.h"
 #include "src/resource/asset/video_asset.h"
+#include "src/resource/composition_loader/asset_request.h"
 #include "src/resource/loader/all_settled_loader.h"
 #include "src/resource/loader/lambda_loader.h"
-#include "src/resource/uri/uri_util.h"
 
 namespace lynx {
 namespace animax {
 
 namespace {
-
-class ResourceRequestBuilder : public AssetVisitor {
- public:
-  explicit ResourceRequestBuilder(MainResourceUriInfo* main_uri_info)
-      : main_uri_info_(main_uri_info) {}
-
-  ~ResourceRequestBuilder() override = default;
-  void Visit(FontAsset& asset) override {
-    request_ = ResourceRequest{
-        .type = ResourceRequestType::kLoadRawData,
-        .uri_info = UriInfoFromFontAsset(*main_uri_info_, asset),
-        .id = asset.Model().name,
-        .main_uri = main_uri_info_->main_uri,
-    };
-  }
-  void Visit(ImageAsset& asset) override {
-    request_ = ResourceRequest{
-        .type = ResourceRequestType::kLoadBitmap,
-        .uri_info = UriInfoFromImageAsset(*main_uri_info_, asset),
-        .width = asset.Model().width,
-        .height = asset.Model().height,
-        .id = asset.Model().id,
-        .main_uri = main_uri_info_->main_uri,
-    };
-  }
-  void Visit(VideoAsset& asset) override {
-    request_ = ResourceRequest{
-        .type = ResourceRequestType::kDownloadToLocal,
-        .uri_info = UriInfoFromVideoAsset(*main_uri_info_, asset),
-        .id = asset.Model().id,
-        .main_uri = main_uri_info_->main_uri,
-    };
-  }
-  void Visit(AudioAsset& asset) override {
-    request_ = ResourceRequest{
-        .type = ResourceRequestType::kDownloadToLocal,
-        .uri_info = UriInfoFromAudioAsset(*main_uri_info_, asset),
-        .id = asset.Model().id,
-        .main_uri = main_uri_info_->main_uri,
-    };
-  }
-
-  ResourceRequest ConsumeResourceRequest() { return std::move(request_); }
-
- private:
-  MainResourceUriInfo* main_uri_info_;
-  ResourceRequest request_;
-};
 
 class ResourceResponseConsumer : public AssetVisitor {
  public:
@@ -206,7 +158,6 @@ CompositionAssetLoader::CompositionAssetLoader(
 void CompositionAssetLoader::Load(CompositionAssetRequest request,
                                   CallbackType callback) {
   auto assets = MergeCompositionModelAssets(request.model);
-  auto resource_request_build = ResourceRequestBuilder{&request.main_uri_info};
   auto resource_requests = std::vector<ResourceRequest>{};
   resource_requests.reserve(assets.size());
   auto need_load_assets = std::vector<std::shared_ptr<Asset>>{};
@@ -217,8 +168,7 @@ void CompositionAssetLoader::Load(CompositionAssetRequest request,
     if (!asset) {
       continue;
     }
-    asset->AcceptVisitor(resource_request_build);
-    auto resource_request = resource_request_build.ConsumeResourceRequest();
+    auto resource_request = BuildAssetRequest(request.main_uri_info, *asset);
     if (resource_request.uri_info.Valid()) {
       // Literal base64 is already in the model. A data URL substituted for
       // "%s" exists only in the resolved request and must be retained.
