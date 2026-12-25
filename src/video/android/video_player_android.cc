@@ -66,7 +66,11 @@ std::unique_ptr<TextureInfo> VideoPlayerAndroid::UpdateTexture(
     return nullptr;
   }
   JNIEnv *env = lynx::base::android::AttachCurrentThread();
-  bool success = Java_IVideoPlayer_updateSurface(env, player_.Get(), to_frame);
+  const bool success =
+      asset_->Model().independent_playback
+          ? Java_IVideoPlayer_updateIndependentSurface(env, player_.Get(),
+                                                       to_frame)
+          : Java_IVideoPlayer_updateSurface(env, player_.Get(), to_frame);
   if (!success) {
     // don't need draw
     return nullptr;

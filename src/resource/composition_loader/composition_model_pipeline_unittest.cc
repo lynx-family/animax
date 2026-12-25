@@ -110,6 +110,66 @@ TEST(CompositionModelPipelineTest,
   EXPECT_FALSE(exp1->Wait());
 }
 
+TEST(CompositionModelPipelineTest, ConcurrentPlaybackSharesOneVideoLoad) {
+  struct TestVideo : VideoAsset {
+    TestVideo()
+        : VideoAsset(
+              VideoAssetModel{.id = "card",
+                              .file_name = "https://example.com/card.mp4",
+                              .independent_playback = true}) {}
+    bool PrepareFrameData(const std::string&) override {
+      ++prepares;
+      is_valid_ = true;
+      return true;
+    }
+    int32_t GetFrameCount() const override { return 1; }
+    int prepares = 0;
+  };
+  auto loader = AnimaXCompositionLoader::Create();
+  loader->ActSync([](auto& impl) {
+    auto resources = std::make_shared<StrictMock<MockResourceLoader>>();
+    impl->Init(resources, std::make_shared<MockUnzipLoader>());
+    impl->SetHasDynamicResource(true);
+    MockResourceLoader::CallbackType pending;
+    EXPECT_CALL(*resources, Load(_, _)).WillOnce([&](ResourceRequest, auto cb) {
+      pending = std::move(cb);
+    });
+    auto model = std::make_shared<CompositionModel>(1.f);
+    auto video = std::make_shared<TestVideo>();
+    model->GetVideos()["card"] = video;
+    int completions = 0;
+    auto request = [&](int i) {
+      impl->LoadCompositionModelAsset(
+          model, [&, i](CompositionAssetResponse res, LoaderError error) {
+            EXPECT_FALSE(!!error);
+            EXPECT_EQ(model, res.model);
+            EXPECT_EQ(1, video->prepares);
+            EXPECT_EQ(i, completions);
+            ++completions;
+          });
+    };
+    request(0);
+    request(1);
+    EXPECT_EQ(0, completions);
+    ASSERT_TRUE(!!pending);
+    // A replacement composition must not wait for the previous video.
+    auto next = std::make_shared<CompositionModel>(1.f);
+    bool ready = false;
+    impl->LoadCompositionModelAsset(
+        next, [&](CompositionAssetResponse res, LoaderError error) {
+          ready = !error && res.model == next;
+        });
+    EXPECT_TRUE(ready);
+    pending(
+        ResourceResponse{.payload = MakePathResourcePayload(kVideoFilePath)},
+        {});
+    EXPECT_EQ(2, completions);
+    request(2);
+    EXPECT_EQ(3, completions);
+    EXPECT_EQ(1, video->prepares);
+  });
+}
+
 TEST(CompositionModelPipelineTest,
      LoadCompositionModel_HasDynamicResource_ShouldNotLoadAsset) {
   std::cout << "TEST4" << std::endl;
