@@ -36,16 +36,23 @@ class PlaybackController(
     var isLooping = true
         private set
 
+    // play() starts from the first frame, or from a progress set since the last
+    // start, and consumes that progress. resume() continues from the current
+    // frame and leaves a set progress to the next play(). A pause by the user is
+    // therefore left with resume(), unless the seek bar moved during the pause.
+    private var pausedByUser = false
+
     /**
      * Toggle play/pause state.
      */
     fun togglePlayPause() {
         isPlaying = !isPlaying
         if (isPlaying) {
-            animaXView?.play()
+            if (pausedByUser) animaXView?.resume() else animaXView?.play()
         } else {
             animaXView?.pause()
         }
+        pausedByUser = !isPlaying
         listener?.onPlayStateChanged(isPlaying)
         AnimaXLog.i(TAG, "Play state: $isPlaying")
     }
@@ -56,6 +63,7 @@ class PlaybackController(
     fun setPlaying(playing: Boolean) {
         if (isPlaying != playing) {
             isPlaying = playing
+            pausedByUser = false
             listener?.onPlayStateChanged(isPlaying)
         }
     }
@@ -84,6 +92,7 @@ class PlaybackController(
         animaXView?.setLoop(isLooping)
         animaXView?.setAutoPlay(true)
         isPlaying = true
+        pausedByUser = false
         listener?.onPlayStateChanged(isPlaying)
     }
 
@@ -114,6 +123,11 @@ class PlaybackController(
                 if (fromUser) {
                     val normalizedProgress = progress / 100f
                     setProgress(normalizedProgress)
+                    if (!isPlaying) {
+                        // Start from the new position with play(), which also
+                        // consumes the set progress.
+                        pausedByUser = false
+                    }
                     listener?.onProgressChanged(normalizedProgress, true)
                 }
             }

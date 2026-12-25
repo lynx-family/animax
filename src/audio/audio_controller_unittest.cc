@@ -565,3 +565,22 @@ TEST(AudioControllerUnittest, SystemStopResynchronizesWithoutRaisingThreshold) {
   EXPECT_DOUBLE_EQ(test->GetAudioTime(), 1070);
   EXPECT_EQ(test->seek_count, seeks_after_restart + 1);
 }
+
+TEST(AudioControllerUnittest, DriftCorrectionsContinuePastLogLimit) {
+  auto player = std::make_unique<TestPlayer>(1000);
+  auto* test = player.get();
+  AudioController controller;
+  controller.SetAudioPlayer(std::move(player));
+  controller.OnResume();
+  controller.OnTimeUpdate(0);
+  ASSERT_EQ(test->seek_count, 1);
+
+  // Every target is 500 ms from the previous one, above even the largest
+  // threshold. The drift log limit must not stop the corrections.
+  const int corrections = 2 * AudioPlayer::kMaxDriftLogCount;
+  for (int i = 1; i <= corrections; i++) {
+    controller.OnTimeUpdate(i % 2 ? 500 : 0);
+    EXPECT_EQ(test->seek_count, i + 1);
+    EXPECT_TRUE(test->is_playing);
+  }
+}

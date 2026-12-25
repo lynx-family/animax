@@ -63,6 +63,11 @@ class AnimationPlaylist {
     }
 
     /**
+     * Get the index of an asset path, or -1 if it is not in the list.
+     */
+    fun indexOf(path: String): Int = animations.indexOf(path)
+
+    /**
      * Get the current animation path.
      */
     val currentAnimation: String?

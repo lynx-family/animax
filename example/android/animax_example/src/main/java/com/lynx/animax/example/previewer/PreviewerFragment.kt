@@ -13,6 +13,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.cardview.widget.CardView
 import androidx.fragment.app.Fragment
+import com.lynx.animax.example.LottieFiles
 import com.lynx.animax.example.R
 import com.lynx.animax.listener.AnimaXParam
 import com.lynx.animax.listener.AnimaXTapParam
@@ -45,6 +46,9 @@ class PreviewerFragment : Fragment(), OptionsListener, PlaybackListener {
 
     companion object {
         private const val TAG = "PreviewerFragment"
+
+        // Launch extra with an asset path, e.g. acceptance/av_sync_beat.zip.
+        const val EXTRA_ANIMATION = "animation"
     }
 
     // Views
@@ -211,7 +215,29 @@ class PreviewerFragment : Fragment(), OptionsListener, PlaybackListener {
             tvFileName?.text = "No animations found"
             return
         }
+        activity?.intent?.getStringExtra(EXTRA_ANIMATION)?.let { selectAnimation(it) }
         loadCurrentAnimation()
+    }
+
+    /**
+     * Opens an asset path from a launch intent. The current animation keeps
+     * playing when it is the requested one, e.g. when the app returns to the
+     * foreground.
+     */
+    fun openAnimation(path: String) {
+        if (path != playlist.currentAnimation && selectAnimation(path)) {
+            loadCurrentAnimation()
+        }
+    }
+
+    private fun selectAnimation(path: String): Boolean {
+        val index = playlist.indexOf(path)
+        if (index < 0) {
+            AnimaXLog.w(TAG, "Requested animation not found: $path")
+            return false
+        }
+        playlist.goTo(index)
+        return true
     }
 
     private fun loadCurrentAnimation() {
@@ -230,6 +256,9 @@ class PreviewerFragment : Fragment(), OptionsListener, PlaybackListener {
 
         // Load new animation
         AnimaXLog.i(TAG, "Loading animation: $animationUri")
+        // Audio is parsed only when it is enabled before the source is set.
+        animaXView?.setEnableAudio(
+            playlist.currentAnimation?.startsWith(LottieFiles.ACCEPTANCE_DIR) == true)
         animaXView?.setSrc(animationUri)
 
         // Configure playback

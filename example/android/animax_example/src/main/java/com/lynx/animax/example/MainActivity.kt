@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.animax.example
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.MenuItem
 import androidx.appcompat.app.ActionBarDrawerToggle
@@ -42,10 +43,27 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
 
         // Load default fragment (Previewer)
         if (savedInstanceState == null) {
-            loadFragment(PreviewerFragment())
-            navigationView.setCheckedItem(R.id.nav_previewer)
-            supportActionBar?.title = "Previewer"
+            showPreviewer()
         }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val path = intent?.getStringExtra(PreviewerFragment.EXTRA_ANIMATION) ?: return
+        val current = supportFragmentManager.findFragmentById(R.id.fragment_container)
+        if (current is PreviewerFragment) {
+            current.openAnimation(path)
+        } else {
+            // A new Previewer opens the requested animation from the updated intent.
+            showPreviewer()
+        }
+    }
+
+    private fun showPreviewer() {
+        loadFragment(PreviewerFragment())
+        navigationView.setCheckedItem(R.id.nav_previewer)
+        supportActionBar?.title = "Previewer"
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean {

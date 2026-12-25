@@ -17,6 +17,8 @@
 #import "PropertyUpdateController.h"
 #import "SideMenuViewController.h"
 
+static NSString *const kAcceptanceFolder = @"acceptance";
+
 @interface ViewController () <OptionsViewControllerDelegate, SideMenuDelegate>
 
 @property(nonatomic, strong) UILabel *fileNameLabel;
@@ -39,6 +41,8 @@
 // Playlist
 @property(nonatomic, strong) NSArray<NSURL *> *animationFiles;
 @property(nonatomic, assign) NSInteger currentAnimationIndex;
+// Files of the acceptance folder at the bundle root.
+@property(nonatomic, strong) NSArray<NSURL *> *acceptanceFiles;
 
 @end
 
@@ -63,6 +67,15 @@
   if (urls) {
     [bundledFileUrls addObjectsFromArray:urls];
   }
+  NSMutableArray<NSURL *> *acceptanceFileUrls = [NSMutableArray array];
+  for (NSString *extension in @[ @"json", @"zip" ]) {
+    NSArray *acceptanceUrls =
+        [[NSBundle mainBundle] URLsForResourcesWithExtension:extension
+                                                subdirectory:kAcceptanceFolder];
+    if (acceptanceUrls) {
+      [acceptanceFileUrls addObjectsFromArray:acceptanceUrls];
+    }
+  }
 
   // Discover files in export_output
   NSMutableArray<NSURL *> *exportFileUrls = [NSMutableArray array];
@@ -80,21 +93,64 @@
   }
 
   // Show exported animations first in reverse natural order so media-heavy
-  // cases do not lead the playlist. Keep bundled samples in natural order.
+  // cases do not lead the playlist. Keep bundled samples in natural order,
+  // followed by acceptance assets so that a plain launch opens a sample.
   [exportFileUrls sortUsingComparator:^NSComparisonResult(NSURL *url1, NSURL *url2) {
     return [url2.lastPathComponent localizedStandardCompare:url1.lastPathComponent];
   }];
-  [bundledFileUrls sortUsingComparator:^NSComparisonResult(NSURL *url1, NSURL *url2) {
+  NSComparator naturalOrder = ^NSComparisonResult(NSURL *url1, NSURL *url2) {
     return [url1.lastPathComponent localizedStandardCompare:url2.lastPathComponent];
-  }];
+  };
+  [bundledFileUrls sortUsingComparator:naturalOrder];
+  [acceptanceFileUrls sortUsingComparator:naturalOrder];
   NSMutableArray<NSURL *> *fileUrls = [NSMutableArray arrayWithArray:exportFileUrls];
   [fileUrls addObjectsFromArray:bundledFileUrls];
+  [fileUrls addObjectsFromArray:acceptanceFileUrls];
   self.animationFiles = fileUrls;
+  self.acceptanceFiles = acceptanceFileUrls;
 
   self.currentAnimationIndex = 0;
+  // A launch argument such as `-animation acceptance/av_sync_beat.zip` selects
+  // that file of the acceptance folder.
+  NSString *requested = [[NSUserDefaults standardUserDefaults] stringForKey:@"animation"];
+  if (requested.length > 0) {
+    NSUInteger index = NSNotFound;
+    for (NSURL *url in acceptanceFileUrls) {
+      if ([[kAcceptanceFolder stringByAppendingPathComponent:url.lastPathComponent]
+              isEqualToString:requested]) {
+        index = [fileUrls indexOfObject:url];
+        break;
+      }
+    }
+    if (index != NSNotFound) {
+      self.currentAnimationIndex = index;
+    } else {
+      NSLog(@"Requested animation not found: %@", requested);
+    }
+  }
 
   [self setupUI];
   [self loadCurrentAnimation];
+
+  // Lynx pages forward the app lifecycle to the player; do the same so that
+  // the player is hidden in the background as in a Lynx page.
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  [center addObserver:self
+             selector:@selector(applicationDidEnterBackground:)
+                 name:UIApplicationDidEnterBackgroundNotification
+               object:nil];
+  [center addObserver:self
+             selector:@selector(applicationWillEnterForeground:)
+                 name:UIApplicationWillEnterForegroundNotification
+               object:nil];
+}
+
+- (void)applicationDidEnterBackground:(NSNotification *)notification {
+  [self.animaXView enterBackground];
+}
+
+- (void)applicationWillEnterForeground:(NSNotification *)notification {
+  [self.animaXView enterForeground];
 }
 
 - (void)setupUI {
@@ -330,6 +386,8 @@
   NSURL *url = self.animationFiles[self.currentAnimationIndex];
   self.fileNameLabel.text = url.lastPathComponent;
 
+  // Audio is parsed only when it is enabled before the source is set.
+  [self.animaXView setEnableAudio:[self.acceptanceFiles containsObject:url]];
   [self.animaXView setSrc:url.absoluteString];
   [self.animaXView setLoop:self.isLooping];
   [self.animaXView setAutoplay:YES];
