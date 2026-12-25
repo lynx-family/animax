@@ -12,6 +12,11 @@ public interface IVideoPlayer {
 
   @CalledByNative boolean updateSurface(int toFrame);
 
+  @CalledByNative
+  default boolean updateIndependentSurface(int toFrame) {
+    return updateSurface(toFrame);
+  }
+
   @CalledByNative float[] getTransformMatrix();
 
   @CalledByNative

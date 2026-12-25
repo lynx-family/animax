@@ -39,6 +39,7 @@
 #include "src/player/vsync_dispatcher.h"
 #include "src/render/canvas.h"
 #include "src/resource/asset/image_asset.h"
+#include "src/resource/asset/video_asset.h"
 
 using namespace lynx::animax;
 
@@ -49,6 +50,67 @@ class MockAnimaXValueCallback : public AnimaXValueCallback {
     return nullptr;
   }
 };
+
+TEST(IndependentVideoClockTest, WaitsForActualFirstFrameOnReplay) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(clock.Target(0, 24, 99), 0);
+  EXPECT_FALSE(clock.Finished(0, 24, 99, 0, 99));
+  EXPECT_EQ(clock.Target(500000000, 24, 99), 0);
+  EXPECT_FALSE(clock.Finished(500000000, 24, 99, 0, 0));
+  EXPECT_EQ(clock.Target(550000000, 24, 99), 1);
+}
+
+TEST(IndependentVideoClockTest, UsesMediaRateAndWaitsForLastValidTexture) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(clock.Target(0, 48, 96), 0);
+  EXPECT_FALSE(clock.Finished(0, 48, 96, 0, 0));
+  EXPECT_EQ(clock.Target(1000000000, 48, 96), 48);
+  EXPECT_EQ(clock.Target(2100000000, 48, 96), 96);
+  EXPECT_FALSE(clock.Finished(2100000000, 48, 96, 96, 95));
+  EXPECT_TRUE(clock.Finished(2150000000, 48, 96, 96, 96));
+}
+
+TEST(IndependentVideoClockTest, UnavailableFrameDoesNotTickForever) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(clock.Target(0, 24, 95), 0);
+  EXPECT_FALSE(clock.Finished(0, 24, 95, 0, -1));
+  EXPECT_EQ(clock.Target(2100000000, 24, 95), 0);
+  EXPECT_TRUE(clock.Finished(2100000000, 24, 95, 0, -1));
+}
+
+TEST(IndependentVideoClockTest, ResumesFromPresentationButReplayRestarts) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(0, clock.Target(0, 24, 95));
+  EXPECT_FALSE(clock.Finished(0, 24, 95, 0, 0));
+  EXPECT_EQ(24, clock.Target(1000000000, 24, 95));
+  clock.Suspend(23);  // Frame 24 was requested but never arrived.
+  EXPECT_EQ(23, clock.Target(8000000000LL, 24, 95));
+  EXPECT_FALSE(clock.Finished(8000000000LL, 24, 95, 23, 23));
+  EXPECT_EQ(35, clock.Target(8500000000LL, 24, 95));
+  clock = {};
+  EXPECT_EQ(0, clock.Target(9000000000LL, 24, 95));
+}
+
+TEST(IndependentVideoClockTest, FrameCapPreservesMediaTime) {
+  IndependentVideoClock clock;
+  EXPECT_EQ(0, clock.Target(0, 60, 59, 30));
+  EXPECT_FALSE(clock.Finished(0, 60, 59, 0, 0));
+  EXPECT_FALSE(clock.Target(16666667, 60, 59, 30));
+  EXPECT_EQ(2, clock.Target(33333333, 60, 59, 30));
+  EXPECT_FALSE(clock.Target(50000000, 60, 59, 30));
+  EXPECT_EQ(59, clock.Target(1000000000, 60, 59, 30));
+}
+
+TEST(IndependentVideoClockTest, MatchingFrameCapKeepsEveryFrame) {
+  for (int rate : {30, 60}) {
+    IndependentVideoClock clock;
+    EXPECT_EQ(clock.Target(0, rate, rate, rate), 0);
+    EXPECT_FALSE(clock.Finished(0, rate, rate, 0, 0));
+    for (int i = 1; i <= rate; ++i) {
+      EXPECT_EQ(clock.Target(i * 1000000000LL / rate, rate, rate, rate), i);
+    }
+  }
+}
 
 class MockAnimaXSurface : public AnimaXSurface {
  public:
@@ -100,6 +162,57 @@ TEST_F(AnimaXRendererTest, Constructor_WithNullWeakPointers_CreatesRenderer) {
   EXPECT_EQ(renderer_->GetHeight(), 0.0);
   EXPECT_EQ(renderer_->GetComposition(), nullptr);
   EXPECT_EQ(renderer_->GetCompositionLayer(), nullptr);
+}
+
+TEST_F(AnimaXRendererTest, IndependentVideoRequestsBelongToOneSource) {
+  using Request = AnimaXRenderer::VideoRequest;
+  constexpr char kScene[] = R"({
+    "v":"5.7.4","fr":30,"ip":0,"op":60,"w":32,"h":32,
+    "videos":[{"id":"a","p":"a.mp4","playback":"independent"},
+              {"id":"b","p":"b.mp4","playback":"independent"}],
+    "layers":[{"ty":1009,"ind":1,"refId":"a","ip":0,"op":60,"ks":{}},
+              {"ty":1009,"ind":2,"refId":"b","ip":0,"op":60,"ks":{}}]
+  })";
+  auto install = [&](int32_t index) {
+    auto model =
+        CompositionParser::Parse(kScene, sizeof(kScene) - 1, 1.f, false);
+    ASSERT_NE(nullptr, model);
+    renderer_->UpdateComposition(index, std::move(model));
+  };
+  renderer_->CreateSurface([]() -> std::unique_ptr<AnimaXSurface> {
+    return std::make_unique<MockAnimaXSurface>(32, 32);
+  });
+  EXPECT_EQ(Request::kRejected, renderer_->SetVideoLayerPlayback("a", true, 1));
+  ASSERT_NO_FATAL_FAILURE(install(1));
+  EXPECT_EQ(Request::kRejected,
+            renderer_->SetVideoLayerPlayback("missing", true, 1));
+  EXPECT_EQ(Request::kRejected, renderer_->SetVideoLayerPlayback("a", true, 2));
+  EXPECT_EQ(Request::kRejected,
+            renderer_->SetVideoLayerPlayback("a", true, 1, 42));
+  EXPECT_EQ(Request::kLoadAssets,
+            renderer_->SetVideoLayerPlayback("a", true, 1));
+  EXPECT_EQ(Request::kAccepted, renderer_->SetVideoLayerPlayback("b", true, 1));
+  EXPECT_EQ(Request::kRejected,
+            renderer_->SetVideoLayerPlayback("a", false, 1));
+  EXPECT_EQ(Request::kAccepted,
+            renderer_->SetVideoLayerPlayback("b", false, 1));
+  renderer_->OnVideoAssetsLoaded(1, true);
+  EXPECT_EQ(Request::kRejected,
+            renderer_->SetVideoLayerPlayback("b", false, 1));
+
+  EXPECT_EQ(Request::kLoadAssets,
+            renderer_->SetVideoLayerPlayback("a", true, 1));
+  ASSERT_NO_FATAL_FAILURE(install(2));
+  EXPECT_EQ(Request::kLoadAssets,
+            renderer_->SetVideoLayerPlayback("a", true, 2));
+  renderer_->OnVideoAssetsLoaded(1, false);
+  EXPECT_EQ(Request::kAccepted,
+            renderer_->SetVideoLayerPlayback("a", false, 2));
+  renderer_->OnVideoAssetsLoaded(2, false);
+  EXPECT_EQ(Request::kLoadAssets,
+            renderer_->SetVideoLayerPlayback("a", true, 2));
+  renderer_->OnReceiverRenewed();
+  EXPECT_EQ(Request::kRejected, renderer_->SetVideoLayerPlayback("a", true, 2));
 }
 
 TEST_F(AnimaXRendererTest, GetWidth_InitiallyZero) {
@@ -917,7 +1030,7 @@ class LayerAnimationSurface : public AnimaXSurface {
     ++canvas_requests;
     return has_canvas ? &canvas_ : nullptr;
   }
-  AnimaXBackend Type() const override { return AnimaXBackend::kSoftware; }
+  AnimaXBackend Type() const override { return backend; }
   bool Valid() const override { return true; }
   using AnimaXSurface::Resize;
 
@@ -925,6 +1038,7 @@ class LayerAnimationSurface : public AnimaXSurface {
     return bitmap_.GetPixel(x, y);
   }
 
+  AnimaXBackend backend = AnimaXBackend::kSoftware;
   bool has_canvas = true;
   int canvas_requests = 0;
 
@@ -1884,6 +1998,41 @@ TEST_F(AnimaXLayerAnimationTest, ReplacementAndSourceChangeCancelEachBatch) {
   AdvanceVSync(300000000);
   EXPECT_EQ(frames_, frames_after_source_change);
   EXPECT_DOUBLE_EQ(Property("pivot", Type::kTransformRotationY), 0);
+}
+
+TEST_F(AnimaXLayerAnimationTest, ProgressAndVideoRetriesShareFlushBudget) {
+  // With no decoder the renderer must retry frame zero, even at low media FPS.
+  struct TestVideo : VideoAsset {
+    TestVideo()
+        : VideoAsset(VideoAssetModel{.id = "a", .independent_playback = true}) {
+      frame_rate_ = 10;
+      is_valid_ = true;
+    }
+    int32_t GetFrameCount() const override { return 10; }
+    bool PrepareFrameData(const std::string&) override { return false; }
+  };
+  constexpr char scene[] = R"({
+    "v":"5.7.4","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[{"ty":1009,"ind":1,"refId":"a","ip":0,"op":60,"ks":{}}]
+  })";
+  actor_->ActSync([&](auto& renderer) {
+    surface_->backend = AnimaXBackend::kGL;
+    auto model = CompositionParser::Parse(scene, sizeof(scene) - 1, 1.f, false);
+    ASSERT_TRUE(model);
+    model->GetVideos()["a"] = std::make_shared<TestVideo>();
+    renderer->UpdateComposition(1, std::move(model));
+    renderer->SetVideoMaxFrameRate(20);
+    ASSERT_EQ(AnimaXRenderer::VideoRequest::kAccepted,
+              renderer->SetVideoLayerPlayback("a", true, 1));
+  });
+  const int before = frames_;
+  for (int i = 0; i < 60; ++i) {
+    if (i % 3 == 1) {
+      actor_->ActSync([i](auto& renderer) { renderer->Render(i / 60.0); });
+    }
+    AdvanceVSync(i * 1000000000LL / 60);
+  }
+  EXPECT_EQ(frames_ - before, 20);
 }
 
 TEST_F(AnimaXLayerAnimationTest, RejectedSourceClearsPreviousLayers) {

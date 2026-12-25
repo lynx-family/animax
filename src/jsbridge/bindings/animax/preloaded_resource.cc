@@ -530,6 +530,7 @@ class CompositionOperation
               .first->second;
       metadata.rgb_frame = declared.rgb;
       metadata.a_frame = declared.alpha;
+      metadata.CopyPlaybackSettingsFrom(current);
     }
     std::shared_ptr<CompositionModel> replacement;
     if (alpha_video) {

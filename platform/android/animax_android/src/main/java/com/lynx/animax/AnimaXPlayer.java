@@ -33,6 +33,7 @@ import com.lynx.animax.property.LayerPropertyAnimationCallback;
 import com.lynx.animax.property.LayerPropertyAnimationTrack;
 import com.lynx.animax.property.LayerPropertyType;
 import com.lynx.animax.property.ResourcePropertyType;
+import com.lynx.animax.property.VideoPlaybackCallback;
 import com.lynx.animax.service.IAnimaXMonitorService;
 import com.lynx.animax.service.IAnimaXResourceFactoryService;
 import com.lynx.animax.ui.AnimaXContext;
@@ -530,6 +531,27 @@ public class AnimaXPlayer implements IAnimaXPlayer {
     nativePlaySegment(mPtr, startFrame, endFrame);
   }
 
+  /** Select and restart an independently clocked video, or hold its last frame. */
+  public void setVideoLayerPlayback(String assetId, boolean playing) {
+    setVideoLayerPlayback(assetId, playing, null);
+  }
+
+  public void setVideoLayerPlayback(
+      String assetId, boolean playing, @Nullable VideoPlaybackCallback callback) {
+    if (!checkNativeReady()) {
+      onVideoPlaybackAccepted(callback, false);
+      return;
+    }
+    nativeSetVideoLayerPlayback(mPtr, assetId, playing, callback);
+  }
+
+  @CalledByNative
+  private static void onVideoPlaybackAccepted(VideoPlaybackCallback callback, boolean accepted) {
+    if (callback != null) {
+      UIThreadUtils.runOnUiThread(() -> callback.onResult(accepted));
+    }
+  }
+
   private boolean checkNativeReady() {
     if (mHasDestroyed) {
       return false;
@@ -926,6 +948,9 @@ public class AnimaXPlayer implements IAnimaXPlayer {
   private native double nativeGetCurrentFrame(long player);
 
   private native void nativePlaySegment(long player, int startFrame, int endFrame);
+
+  private native void nativeSetVideoLayerPlayback(
+      long player, String assetId, boolean playing, VideoPlaybackCallback callback);
 
   private static native void nativeDestroy(long player);
 

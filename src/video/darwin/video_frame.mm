@@ -56,6 +56,10 @@ id<MTLTexture> VideoFrame::GetMTLTexture() {
   if (status == kCVReturnSuccess && texture_ref_) {
     texture_ = CVMetalTextureGetTexture(texture_ref_);
   }
+  if (!texture_ && texture_ref_) {
+    CFRelease(texture_ref_);
+    texture_ref_ = nullptr;
+  }
 
   return texture_;
 }

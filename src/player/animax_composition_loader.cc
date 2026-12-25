@@ -59,7 +59,31 @@ void AnimaXCompositionLoader::LoadCompositionModelFromJSONString(
 void AnimaXCompositionLoader::LoadCompositionModelAsset(
     std::shared_ptr<CompositionModel> model,
     AssetLoader::CallbackType callback) {
-  pipeline_->LoadCompositionModelAsset(std::move(model), std::move(callback));
+  // Main playback and an independent video can request the same assets
+  // before either sees the completion on the render thread.
+  if (model && model->IsAssetsLoaded()) {
+    callback({.model = std::move(model)}, {});
+    return;
+  }
+  if (auto load = pending_asset_load_.lock(); load && load->model == model) {
+    load->callbacks.push_back(std::move(callback));
+    return;
+  }
+
+  auto load = std::make_shared<PendingAssetLoad>();
+  load->model = model;
+  load->callbacks.push_back(std::move(callback));
+  pending_asset_load_ = load;
+  pipeline_->LoadCompositionModelAsset(
+      std::move(model), [load = std::move(load)](CompositionAssetResponse res,
+                                                 LoaderError error) mutable {
+        auto callbacks = std::move(load->callbacks);
+        load.reset();
+        for (size_t i = 0; i + 1 < callbacks.size(); ++i) {
+          callbacks[i](res, error);
+        }
+        callbacks.back()(std::move(res), std::move(error));
+      });
 }
 
 void AnimaXCompositionLoader::Trace(TraceEventType type) {
