@@ -419,6 +419,120 @@ TEST(CompositionParserTest, SkipsAssetsWithInvalidStringFields) {
   EXPECT_EQ(1u, model->GetPrecomps().count("valid-precomp"));
 }
 
+// Desktop builds have no audio backend, so a parsed audio slot holds no asset
+// whose model could be read back. Clock cases call the reader that ParseAssets
+// applies to each audio asset.
+void ParseAudioClockInto(const char* asset, AudioAssetModel& model) {
+  rapidjson::Document document;
+  document.Parse(asset);
+  CompositionParser::ParseAudioClock(document, model);
+}
+
+AudioAssetModel ParseAudioAsset(const char* asset) {
+  AudioAssetModel model;
+  ParseAudioClockInto(asset, model);
+  return model;
+}
+
+TEST(CompositionParserTest, KeepsAudioAssetsThatDeclareAClock) {
+  static constexpr const char* kLottie = R"({
+    "v":"5.6.10","fr":30,"ip":0,"op":120,"w":100,"h":100,
+    "assets":[
+      {"id":"audio_0","u":"","p":"card.mp4",
+       "playback":"independent","syncTo":"video_0"},
+      {"id":"audio_1","u":"audio/","p":"bgm.mp3","playback":"independent"}
+    ],
+    "layers":[],"markers":[]
+  })";
+
+  auto model = ParseComposition(kLottie, true);
+
+  ASSERT_NE(nullptr, model);
+  EXPECT_EQ(2u, model->GetAudios().size());
+  EXPECT_EQ(1u, model->GetAudios().count("audio_0"));
+  EXPECT_EQ(1u, model->GetAudios().count("audio_1"));
+  EXPECT_TRUE(model->GetImages().empty());
+
+  // Without enable_audio, they are skipped as before, whatever they declare.
+  auto silent = ParseComposition(kLottie);
+
+  ASSERT_NE(nullptr, silent);
+  EXPECT_TRUE(silent->GetAudios().empty());
+  EXPECT_TRUE(silent->GetImages().empty());
+}
+
+TEST(CompositionParserTest, ParsesTheThreeAudioClocks) {
+  const auto timeline = ParseAudioAsset(R"({"id":"a","u":"","p":"a.mp3"})");
+  EXPECT_EQ(AudioClock::kComposition, timeline.clock);
+  EXPECT_EQ("", timeline.sync_to);
+
+  const auto video =
+      ParseAudioAsset(R"({"id":"audio_0","u":"","p":"card.mp4",)"
+                      R"("playback":"independent","syncTo":"video_0"})");
+  EXPECT_EQ(AudioClock::kVideo, video.clock);
+  EXPECT_EQ("video_0", video.sync_to);
+
+  const auto self = ParseAudioAsset(
+      R"({"id":"audio_1","u":"audio/","p":"bgm.mp3","playback":"independent"})");
+  EXPECT_EQ(AudioClock::kSelf, self.clock);
+  EXPECT_EQ("", self.sync_to);
+}
+
+TEST(CompositionParserTest, ParsesMalformedAudioClockDeclarations) {
+  struct Case {
+    const char* asset;
+    AudioClock clock;
+    const char* sync_to;
+  };
+  const Case cases[] = {
+      // Only the string "independent" declares a clock.
+      {R"({"playback":true,"syncTo":"video_0"})", AudioClock::kComposition, ""},
+      {R"({"playback":null,"syncTo":"video_0"})", AudioClock::kComposition, ""},
+      {R"({"playback":"","syncTo":"video_0"})", AudioClock::kComposition, ""},
+      {R"({"playback":"Independent","syncTo":"video_0"})",
+       AudioClock::kComposition, ""},
+      {R"({"playback":"independent\u0000","syncTo":"video_0"})",
+       AudioClock::kComposition, ""},
+      // syncTo alone is ignored.
+      {R"({"syncTo":"video_0"})", AudioClock::kComposition, ""},
+      // A declared syncTo that names no video still selects the video clock,
+      // with no video ID.
+      {R"({"playback":"independent","syncTo":""})", AudioClock::kVideo, ""},
+      {R"({"playback":"independent","syncTo":null})", AudioClock::kVideo, ""},
+      {R"({"playback":"independent","syncTo":0})", AudioClock::kVideo, ""},
+      {R"({"playback":"independent","syncTo":["video_0"]})", AudioClock::kVideo,
+       ""},
+  };
+  for (const auto& test : cases) {
+    const auto model = ParseAudioAsset(test.asset);
+    EXPECT_EQ(test.clock, model.clock) << test.asset;
+    EXPECT_EQ(test.sync_to, model.sync_to) << test.asset;
+  }
+}
+
+TEST(CompositionParserTest, ReplacesTheClockOfAReusedModel) {
+  static constexpr const char* kVideoClock =
+      R"({"playback":"independent","syncTo":"video_0"})";
+  AudioAssetModel model;
+
+  ParseAudioClockInto(kVideoClock, model);
+  ASSERT_EQ(AudioClock::kVideo, model.clock);
+  ASSERT_EQ("video_0", model.sync_to);
+  ParseAudioClockInto(R"({"playback":"independent"})", model);
+  EXPECT_EQ(AudioClock::kSelf, model.clock);
+  EXPECT_EQ("", model.sync_to);
+
+  ParseAudioClockInto(kVideoClock, model);
+  ParseAudioClockInto(R"({"playback":"independent","syncTo":0})", model);
+  EXPECT_EQ(AudioClock::kVideo, model.clock);
+  EXPECT_EQ("", model.sync_to);
+
+  ParseAudioClockInto(kVideoClock, model);
+  ParseAudioClockInto(R"({"syncTo":"video_1"})", model);
+  EXPECT_EQ(AudioClock::kComposition, model.clock);
+  EXPECT_EQ("", model.sync_to);
+}
+
 TEST(CompositionModelTest, PreservesDirectPlaybackInitialization) {
   CompositionModel model(1.0f);
   model.Init(std::make_unique<RectF>(0, 0, 100, 100), 10.0f, 70.0f, 30.0f,

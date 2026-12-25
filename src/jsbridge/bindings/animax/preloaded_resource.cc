@@ -231,6 +231,19 @@ struct UpdateReferences {
 const char* UnavailableCode(PreloadedResourceState state) {
   return state == PreloadedResourceState::kDisposed ? "Destroyed" : "Consumed";
 }
+
+// Prepared audio only supplies the file. The slot keeps the clock that the
+// template declares, which only the asset being replaced still carries.
+void ReplaceAudio(std::shared_ptr<AudioAsset>& slot,
+                  std::shared_ptr<AudioAsset> replacement) {
+  if (slot) {
+    auto model = replacement->Model();
+    model.clock = slot->Model().clock;
+    model.sync_to = slot->Model().sync_to;
+    replacement->ResetModel(std::move(model));
+  }
+  slot = std::move(replacement);
+}
 }  // namespace
 
 class CompositionOperation
@@ -480,12 +493,13 @@ class CompositionOperation
           (!model || model->GetAudios().find(id_) == model->GetAudios().end() ||
            !model->GetAudios().at(id_)))
         return MissingSlot(composition, message);
-      // Keep the prepared resource's actual source; only its slot ID changes.
+      // Keep the prepared resource's actual source. It takes the slot ID here,
+      // and ReplaceAudio keeps the slot's clock.
       auto metadata = audio->asset->Model();
       metadata.id = id_;
       audio->asset->ResetModel(std::move(metadata));
       if (model)
-        model->GetAudios().at(id_) = std::move(audio->asset);
+        ReplaceAudio(model->GetAudios().at(id_), std::move(audio->asset));
       else
         composition.pending_audio = std::move(audio->asset);
     } else {
@@ -745,7 +759,8 @@ class CompositionOperation
             data->font_bytes[id] = response.payload_bytes;
           } else if (key.first == ResourceType::kAudio) {
             if (data->model)
-              data->model->GetAudios().at(id) = std::move(response.audio);
+              ReplaceAudio(data->model->GetAudios().at(id),
+                           std::move(response.audio));
             else
               data->pending_audio = std::move(response.audio);
           } else {
