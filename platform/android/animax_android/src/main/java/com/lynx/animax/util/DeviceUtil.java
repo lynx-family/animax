@@ -12,6 +12,7 @@ import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import com.lynx.animax.ability.BaseAbility;
 import com.lynx.animax.service.IAnimaXSettingService;
+import com.lynx.animax.service.ServiceScope;
 import com.lynx.animax.setting.AnimaXSettingValue;
 import com.lynx.animax.setting.PersistentSettingsManager;
 import java.util.Arrays;
@@ -36,6 +37,8 @@ public class DeviceUtil {
   // receives the setting.
   private static final String sSettingSkipRedundantMakeCurrent =
       "ANIMAX_SKIP_REDUNDANT_MAKE_CURRENT";
+
+  private static final ServiceScope sLynxScope = ServiceScope.of("LynxAnimaX");
 
   // Vulkan opt-in switch (string "1"/"true" to enable globally). Per-device control is
   // handled by the blocklist below.
@@ -115,11 +118,9 @@ public class DeviceUtil {
    * rendering path. Mixing GLES and Vulkan on one thread crashes some drivers, so the opt-in
    * switch is read only from the process-wide frozen snapshot of
    * {@link PersistentSettingsManager}: every AnimaX instance of one launch observes the same
-   * value no matter when the remote setting flips. The remote value (read through the
-   * ability's setting service, which integrations may back with their own channel) is compared
-   * against the snapshot and, when it differs, written back / removed so that the change takes
-   * effect on the NEXT launch. Both the opt-in switch and the device blocklist are read from
-   * the snapshot. A true return is then gated by the AHardwareBuffer API level, and only
+   * value no matter when the remote setting flips. Only a Lynx player syncs the switch and
+   * device blocklist for the next launch. Native players read the snapshot even when the
+   * Lynx service is already registered. A true return is gated by the API level and only
    * means "try": the real capability check is performed by
    * skity in the native layer with automatic fallback to OpenGL.
    * Note: the result is only meaningful when software rendering is not engaged
@@ -127,9 +128,11 @@ public class DeviceUtil {
    */
   public static boolean useVulkanRender(@NonNull BaseAbility ability) {
     PersistentSettingsManager persistentSettings = PersistentSettingsManager.inst();
-    IAnimaXSettingService remoteService = ability.getService(IAnimaXSettingService.class);
-    persistentSettings.syncSetting(remoteService, sSettingTryVulkanRender);
-    persistentSettings.syncSetting(remoteService, sSettingVulkanBlockListName);
+    if (ability.isInScope(sLynxScope)) {
+      IAnimaXSettingService remoteService = ability.getService(IAnimaXSettingService.class);
+      persistentSettings.syncSetting(remoteService, sSettingTryVulkanRender);
+      persistentSettings.syncSetting(remoteService, sSettingVulkanBlockListName);
+    }
     // Opt-in and blocklist are both read from the process-frozen snapshot of the persistent
     // settings, so the backend decision cannot flip mid-process.
     if (!isPositiveConfigValue(

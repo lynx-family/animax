@@ -36,6 +36,10 @@ public class ServiceRegistry {
   private final Map<Class<? extends IAnimaXService>, IAnimaXService> mInstanceServices;
   private final ServiceScope mScope;
 
+  private static final class DefaultSettingsHolder {
+    static final AnimaXCommonSettingService INSTANCE = new AnimaXCommonSettingService();
+  }
+
   /**
    * Creates a new ServiceRegistry instance with specified scope.
    *
@@ -47,8 +51,8 @@ public class ServiceRegistry {
   }
 
   /**
-   * Gets a service of the specified type. First checks instance services,
-   * then falls back to global services if not found.
+   * Checks the instance, then its global scope. Only the default scope provides
+   * built-in settings when neither has a registered settings service.
    *
    * @param serviceClass The class of the service to retrieve
    * @return The service instance if found, null otherwise
@@ -61,8 +65,13 @@ public class ServiceRegistry {
       return serviceClass.cast(service);
     }
 
-    // Fall back to global services
-    return AnimaXServiceCenter.inst().getService(mScope, serviceClass);
+    T global = AnimaXServiceCenter.inst().getService(mScope, serviceClass);
+    // Leave the global slot available for a host that registers after the first lookup.
+    if (global == null
+        && serviceClass == IAnimaXSettingService.class && ServiceScope.DEFAULT.equals(mScope)) {
+      return serviceClass.cast(DefaultSettingsHolder.INSTANCE);
+    }
+    return global;
   }
 
   /**
