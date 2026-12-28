@@ -17,6 +17,7 @@ inline constexpr const char* const kPrepareSingleAsset = "PrepareSingleAsset";
 inline constexpr const char* const kPrepareImageTexture = "PrepareImageTexture";
 inline constexpr const char* const kPrepareAlphaVideoFrameData =
     "PrepareAlphaVideoFrameData";
+inline constexpr const char* const kReleaseVideoDecoder = "ReleaseVideoDecoder";
 inline constexpr const char* const kCreateSurface = "CreateSurface";
 inline constexpr const char* const kRenderFrame = "RenderFrame";
 inline constexpr const char* const kInterpolateFrame = "InterpolateFrame";

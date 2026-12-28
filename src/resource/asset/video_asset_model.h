@@ -33,6 +33,18 @@ struct VideoAssetModel {
   std::string id{};         // id
   std::string dir_name{};   // u
   std::string file_name{};  // p
+
+  // Opt in to an independent playhead shared by layers with this asset id.
+  bool independent_playback = false;
+  bool composition_space_blur = false;  // Apply blur after layer projection.
+  std::string poster_id{};  // Optional image shown before the first frame.
+
+  // The template owns playback and compositing even when the media changes.
+  void CopyPlaybackSettingsFrom(const VideoAssetModel& slot) {
+    independent_playback = slot.independent_playback;
+    composition_space_blur = slot.composition_space_blur;
+    poster_id = slot.poster_id;
+  }
 };
 
 }  // namespace animax
