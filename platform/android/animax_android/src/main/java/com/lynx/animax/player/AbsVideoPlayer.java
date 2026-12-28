@@ -114,6 +114,14 @@ public abstract class AbsVideoPlayer implements IVideoPlayer {
     monitor.reportError(errorParam);
   }
 
+  /**
+   * Reports an error to the monitor without counting it as a player error, so it neither takes
+   * the place of the first decoder error nor adds a summary report on destroy.
+   */
+  protected void reportErrorWithoutCounting(@NonNull String errMsg) {
+    reportErrorInner(errMsg);
+  }
+
   protected void reportErrorOnce(@NonNull String errMsg) {
     ++mErrorCount;
     mHasDrewOnceAfterError = false;
