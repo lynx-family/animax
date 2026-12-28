@@ -4,7 +4,6 @@
 
 #import <CoreGraphics/CGGeometry.h>
 #import <Foundation/Foundation.h>
-#import <dispatch/dispatch.h>
 
 #import <AnimaX/AnimaXComposition.h>
 #import <AnimaX/AnimaXContext.h>
@@ -163,7 +162,7 @@ typedef NS_ENUM(NSUInteger, VisibilityState) {
 
 /// Loads dynamic assets after the animation is ready without starting playback.
 /// The completion runs on the main thread.
-- (void)loadAssetsWithCallback:(dispatch_block_t)callback;
+- (void)loadAssetsWithCallback:(void (^)(void))callback;
 
 /// Returns native layer coordinates on the main thread. A failed lookup returns NO and CGRectZero.
 /// Do not call getLayerBounds from a value callback, as it may cause infinite recursion.
