@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 #include "src/base/log/log.h"
 #include "src/base/util/composition_frame_util.h"
@@ -210,14 +211,39 @@ void CompositionParser::ParseAssets(rapidjson::Value& value,
       if (!composition.parse_context_.enable_audio_) {
         continue;
       }
-      audios[info_id] =
-          AudioAsset::Make({info.id, info.dir_name, info.file_name});
+      AudioAssetModel audio{info.id, info.dir_name, info.file_name};
+      ParseAudioClock(*it, audio);
+      audios[info_id] = AudioAsset::Make(std::move(audio));
     } else if (has_file_name) {
       images[info_id] =
           std::shared_ptr<ImageAsset>(new ImageAsset{std::move(info)});
     } else if (object.HasMember("layers")) {
       precomps[info_id] = std::move(layers);
     }
+  }
+}
+
+void CompositionParser::ParseAudioClock(const rapidjson::Value& asset,
+                                        AudioAssetModel& model) {
+  model.clock = AudioClock::kComposition;
+  model.sync_to.clear();
+  const auto playback = asset.FindMember("playback");
+  if (playback == asset.MemberEnd() || !playback->value.IsString() ||
+      std::string_view(playback->value.GetString(),
+                       playback->value.GetStringLength()) != "independent") {
+    return;
+  }
+  const auto sync_to = asset.FindMember("syncTo");
+  if (sync_to == asset.MemberEnd()) {
+    model.clock = AudioClock::kSelf;
+    return;
+  }
+  // A "syncTo" without a usable video ID is still a video clock, so that it
+  // can be treated as invalid rather than played on the audio's own clock.
+  model.clock = AudioClock::kVideo;
+  if (sync_to->value.IsString()) {
+    model.sync_to.assign(sync_to->value.GetString(),
+                         sync_to->value.GetStringLength());
   }
 }
 

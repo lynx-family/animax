@@ -18,6 +18,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -34,8 +35,13 @@
 #include "skity/graphic/bitmap.hpp"
 #include "skity/render/canvas.hpp"
 #include "src/base/thread/task_runner.h"
+#include "src/jsbridge/bindings/animax/napi_composition.h"
+#include "src/jsbridge/bindings/animax/napi_preloaded_audio.h"
 #include "src/jsbridge/bindings/animax/preload_host.h"
+#include "src/jsbridge/bindings/animax/preloaded_resource.h"
+#include "src/model/composition_model.h"
 #include "src/render/canvas.h"
+#include "src/resource/asset/audio_asset.h"
 #include "src/resource/loader/lambda_loader.h"
 #include "src/testing/font_test_data.h"
 #include "third_party/binding/napi/shim/shim_napi.h"
@@ -248,6 +254,14 @@ class FakePageServices : public std::enable_shared_from_this<FakePageServices> {
   int held_requests_ = 0;
 };
 
+// Desktop builds have no audio backend, so neither a template nor a load
+// creates audio assets there. This one stands in for a platform asset.
+class FakeAudioAsset final : public AudioAsset {
+ public:
+  using AudioAsset::AudioAsset;
+  void LoadLocal(const std::string&) override { is_valid_ = true; }
+};
+
 }  // namespace
 
 // Tasks that the bindings dispatch to the JS thread are queued and run by the
@@ -382,6 +396,15 @@ class PreloadNapiTest : public ::testing::Test {
 
   std::shared_ptr<AnimaXPlayer> MakePlayer() { return MakePlayer(host_); }
 
+  // Keeps an object that `wrap` creates for this page in saved[key], as a
+  // load would.
+  void Save(const char* key,
+            const std::function<Napi::Object(Napi::Env)>& wrap) {
+    Napi::ContextScope context_scope(env_);
+    Napi::HandleScope handle_scope(env_);
+    env_.Global().Get("saved").As<Napi::Object>().Set(key, wrap(env_));
+  }
+
   std::shared_ptr<FakePageServices> services_ =
       std::make_shared<FakePageServices>();
   std::shared_ptr<PreloadHost> host_;
@@ -501,6 +524,68 @@ TEST_F(PreloadNapiTest, ReplacesAFontAndEditsText) {
       "text:true:,empty-text:true:,missing-layer:false:ResourceNotFound,"
       "blank-name:false:InvalidArgument",
       Eval("events.join()"));
+}
+
+// The clock that a template declares for its audio has no JS view, and desktop
+// builds cannot load audio. This case wraps native assets and checks the model
+// that binding would hand to the player.
+TEST_F(PreloadNapiTest, ReplacingAudioKeepsTheTemplatesClock) {
+  auto model = std::make_shared<CompositionModel>(2.f);
+  model->GetAudios()["voice"] = std::make_shared<FakeAudioAsset>(
+      AudioAssetModel{.id = "voice",
+                      .dir_name = "audio/",
+                      .file_name = "voice.mp3",
+                      .clock = AudioClock::kVideo,
+                      .sync_to = "video_0"});
+  model->GetAudios()["bgm"] = std::make_shared<FakeAudioAsset>(
+      AudioAssetModel{.id = "bgm",
+                      .dir_name = "audio/",
+                      .file_name = "bgm.mp3",
+                      .clock = AudioClock::kSelf});
+  const auto& audios = model->GetAudios();
+  Save("composition", [&](Napi::Env env) {
+    auto composition = std::make_unique<Composition>(
+        std::move(model),
+        CompositionLoadInfo{.scale = 2.f, .enable_audio = true});
+    composition->SetHost(host_);
+    return NapiComposition::Wrap(std::move(composition), env);
+  });
+  // A loaded audio's model names only its file.
+  std::map<std::string, const AudioAsset*> loaded;
+  for (const char* key : {"newVoice", "newBgm"}) {
+    auto asset = std::make_shared<FakeAudioAsset>(AudioAssetModel{
+        .file_name = std::string("https://example.com/") + key + ".mp3"});
+    asset->LoadLocal("");
+    loaded[key] = asset.get();
+    Save(key, [&](Napi::Env env) {
+      const auto bytes = asset->GetMemoryUsageBytes();
+      auto audio = std::make_unique<PreloadedAudio>(std::move(asset), bytes);
+      audio->SetHost(host_);
+      return NapiPreloadedAudio::Wrap(std::move(audio), env);
+    });
+  }
+
+  Eval(R"(
+    saved.composition.updateAudio('voice', saved.newVoice, done('voice'));
+    saved.composition.updateAudio('bgm', saved.newBgm, done('bgm'));
+  )");
+  ASSERT_TRUE(RunUntil("events.length === 2")) << Eval("events.join()");
+  ASSERT_EQ("voice:true:,bgm:true:", Eval("events.join()"));
+
+  // Each slot now holds the loaded file, under the slot's ID and with the
+  // clock that the template declared.
+  const auto& voice = audios.at("voice");
+  EXPECT_EQ(loaded["newVoice"], voice.get());
+  EXPECT_EQ("voice", voice->Model().id);
+  EXPECT_EQ("https://example.com/newVoice.mp3", voice->Model().file_name);
+  EXPECT_EQ(AudioClock::kVideo, voice->Model().clock);
+  EXPECT_EQ("video_0", voice->Model().sync_to);
+  const auto& bgm = audios.at("bgm");
+  EXPECT_EQ(loaded["newBgm"], bgm.get());
+  EXPECT_EQ("bgm", bgm->Model().id);
+  EXPECT_EQ("https://example.com/newBgm.mp3", bgm->Model().file_name);
+  EXPECT_EQ(AudioClock::kSelf, bgm->Model().clock);
+  EXPECT_EQ("", bgm->Model().sync_to);
 }
 
 TEST_F(PreloadNapiTest, PreloadAssetsReportsEachAssetAndRetriesOnRequest) {

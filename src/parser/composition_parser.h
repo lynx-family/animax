@@ -1,4 +1,7 @@
 // Copyright 2023 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
 // Copyright 2018 Airbnb, Inc. All rights reserved.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +23,7 @@
 
 #include "src/model/composition_model.h"
 #include "src/model/layer_model.h"
+#include "src/resource/asset/audio_asset_model.h"
 #include "third_party/rapidjson/document.h"
 
 namespace lynx {
@@ -39,6 +43,20 @@ class CompositionParser {
   static std::shared_ptr<CompositionModel> Parse(const char* str_data,
                                                  size_t length, float scale,
                                                  bool enable_audio = false);
+
+  /**
+   * Sets model's clock and sync_to from the clock that an audio asset object
+   * declares with "playback" and "syncTo", replacing their previous values.
+   * Only "playback": "independent" is a declaration; anything else gives the
+   * composition clock, which versions ignoring these fields also use. With the
+   * declaration, a "syncTo" key gives the video clock, and sync_to takes the
+   * value of "syncTo" if that is a string and is empty otherwise; no "syncTo"
+   * key gives the audio's own clock.
+   * @param asset an object in "assets"
+   * @param model the audio asset model to update
+   */
+  static void ParseAudioClock(const rapidjson::Value& asset,
+                              AudioAssetModel& model);
 
  private:
   /**

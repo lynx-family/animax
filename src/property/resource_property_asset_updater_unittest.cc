@@ -46,16 +46,19 @@ TEST(AudioAssetTest, RebindingPreservesAudioAndAccountsForItsNewModel) {
   auto asset = MockAudioAsset::Make({"original", "audio/", "first.mp3"});
   asset->LoadLocal("audio/first.mp3");
   const AudioAssetModel replacement{std::string(64, 'a'), "prepared/",
-                                    "second.mp3"};
+                                    "second.mp3", AudioClock::kVideo,
+                                    std::string(64, 's')};
   asset->ResetModel(replacement);
   EXPECT_TRUE(asset->IsValid());
   const auto& stored = asset->Model();
   EXPECT_EQ(replacement.id, stored.id);
   EXPECT_EQ(replacement.dir_name, stored.dir_name);
   EXPECT_EQ(replacement.file_name, stored.file_name);
+  EXPECT_EQ(AudioClock::kVideo, stored.clock);
+  EXPECT_EQ(replacement.sync_to, stored.sync_to);
   EXPECT_EQ(sizeof(AudioAsset) + stored.id.capacity() +
                 stored.dir_name.capacity() + stored.file_name.capacity() +
-                std::string{}.capacity(),
+                stored.sync_to.capacity() + std::string{}.capacity(),
             asset->GetMemoryUsageBytes());
 }
 
