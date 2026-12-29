@@ -387,14 +387,20 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
 
   [_context applyPlaybackSettingsDefaults];
 
+  __weak typeof(self) weakSelf = self;
+  // Lets the view create a surface, as Event::kCompositionReady does for src and json. Listeners
+  // are not told, since the event is not sent for bindings.
+  auto ability = std::make_shared<lynx::animax::AnimaXAbilityIOS>(_context, ^{
+    [weakSelf.compositionListener onCompositionReady];
+  });
+
   lynx::animax::AnimaXPlayerBuilder builder;
   builder.SetScale(static_cast<float>(scale))
       .EnableMultiThreadAccelerate(_context.enableMultiThreadAccelerate)
       .DisableRenderInBackground(true)
       .DisablePlaybackOnAssetLoadFailure(_context.disablePlaybackOnAssetLoadFailure)
-      .SetAbility(std::make_shared<lynx::animax::AnimaXAbilityIOS>(_context));
+      .SetAbility(std::move(ability));
 
-  __weak typeof(self) weakSelf = self;
   builder.AddEventListener([weakSelf](std::weak_ptr<AnimaXPlayer> /*player*/, const Event event,
                                       const EventParamMap &params) {
     NSDictionary *eventParams = lynx::animax::MapToNSDictionary(params);

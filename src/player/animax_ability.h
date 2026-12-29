@@ -21,6 +21,14 @@ class AnimaXAbility {
   virtual bool IsDownsampleVideoEnabled() const { return false; }
 
   /**
+   * A binding has installed a composition, which starts once there is a
+   * surface. Bindings do not send kCompositionReady, so a platform view that
+   * creates its surface for that event creates it here. Called on the rendering
+   * thread.
+   */
+  virtual void OnCompositionInstalled() {}
+
+  /**
    * The GPU backend chosen for the current surface, filled by the renderer
    * after the surface is created. The video subsystem reads this to decide
    * whether to enable AHardwareBuffer bridging (GL -> Vulkan texture share)

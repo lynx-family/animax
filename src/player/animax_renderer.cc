@@ -360,6 +360,11 @@ void AnimaXRenderer::SubmitComposition(
       impl->OnCompositionInstalled(id);
     });
   }
+  if (auto context = weak_context_.lock()) {
+    if (auto ability = context->weak_ability.lock()) {
+      ability->OnCompositionInstalled();
+    }
+  }
   if (completion) {
     completion(true, {}, {});
   }

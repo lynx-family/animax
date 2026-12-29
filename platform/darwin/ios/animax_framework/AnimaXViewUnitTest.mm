@@ -15,6 +15,14 @@
 #import "AnimaXContext+Internal.h"
 #import "AnimaXSurfaceDrawable+Internal.h"
 
+#include <cstring>
+#include <functional>
+#include <memory>
+
+#include "include/player/animax_player.h"
+#include "src/model/composition_model.h"
+#include "src/parser/composition_parser.h"
+
 #pragma mark Test Classes
 
 @interface AnimaXView (ApplicationLifecycleUnitTest)
@@ -66,11 +74,16 @@
 @interface TestStartListener : NSObject <AnimaXAnimationListener>
 @property(nonatomic, copy) void (^onReadyBlock)(void);
 @property(nonatomic, copy) void (^onStartBlock)(void);
+@property(nonatomic, assign) BOOL didCompositionReady;
 @property(nonatomic, assign) BOOL didReady;
 @property(nonatomic, assign) BOOL didStart;
 @end
 
 @implementation TestStartListener
+- (void)onCompositionReady:(NSDictionary *)params {
+  self.didCompositionReady = YES;
+}
+
 - (void)onReady:(NSDictionary *)params {
   if (self.didReady) {
     return;
@@ -387,6 +400,60 @@ static NSString *TestAmountJson() {
   [self generalTestFrameChanged];
   [self createViewIsImageView:YES];
   [self generalTestInvalidFrameChanged];
+}
+
+/// Binds a composition to a view without a size, as the preloading of a page does.
+- (void)generalTestBindingWithoutSize:(UIView<AnimaXViewProtocol, AnimaXPlayerProtocol> *)view {
+  using namespace lynx::animax;
+  self.view = view;
+  view.ignoreAttachStatus = YES;
+  XCTestExpectation *started = [self expectationWithDescription:@"Animation started"];
+  TestStartListener *listener = [[TestStartListener alloc] init];
+  listener.onStartBlock = ^{
+    [started fulfill];
+  };
+  [view addAnimationEventListener:listener];
+  [view setAutoplay:YES];
+
+  auto player = [(::AnimaXPlayer *)[view valueForKey:@"player"] getPlayerShared];
+  XCTAssertTrue(player->SetCompositionMode(true));
+  player->SetCompositionHost({}, [](std::function<void()> commit) {
+    commit();
+    return true;
+  });
+  const char *json = TestEasyLottieJson().UTF8String;
+  std::shared_ptr<CompositionModel> model =
+      CompositionParser::Parse(json, std::strlen(json), 1.f, false);
+  XCTestExpectation *bound = [self expectationWithDescription:@"Composition bound"];
+  auto request = player->BeginCompositionBinding(
+      player->GetInstanceToken(), 1, [bound](bool success, std::string code, std::string) {
+        XCTAssertTrue(success, @"%s", code.c_str());
+        [bound fulfill];
+      });
+  XCTAssertNil([view valueForKey:@"drawable"]);
+  player->SubmitComposition(request, [model] {
+    return CompositionBindingCommitResult{model, {}, {}};
+  });
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+  XCTAssertNotNil([view valueForKey:@"drawable"]);
+  XCTAssertTrue(CGSizeEqualToSize(view.bounds.size, CGSizeMake(1, 1)));
+  // Bindings do not send this event, though the view is told.
+  XCTAssertFalse(listener.didCompositionReady);
+  [view stop];
+  [view removeAnimationEventListener:listener];
+}
+
+- (void)testABoundCompositionStartsWithoutSize {
+  TestLifecycleAnimaXView *view =
+      [[TestLifecycleAnimaXView alloc] initWithContext:[AnimaXContext contextWithDefaultAbility]];
+  view.surfaceCreationAllowed = YES;
+  [self generalTestBindingWithoutSize:view];
+}
+
+- (void)testABoundCompositionStartsWithoutSizeImage {
+  [self
+      generalTestBindingWithoutSize:[[AnimaXImageView alloc]
+                                        initWithContext:[AnimaXContext contextWithDefaultAbility]]];
 }
 
 #pragma mark Test: Visibility
