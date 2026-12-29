@@ -11,5 +11,9 @@ bool AnimaXAbilityIOS::IsDownsampleVideoEnabled() const {
   return context_ ? context_.enableDownsampleVideo : false;
 }
 
+void AnimaXAbilityIOS::OnCompositionInstalled() {
+  dispatch_async(dispatch_get_main_queue(), on_composition_installed_);
+}
+
 }  // namespace animax
 }  // namespace lynx

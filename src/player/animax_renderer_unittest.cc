@@ -32,6 +32,7 @@
 #include "src/model/composition_model.h"
 #include "src/model/text/font_character_model.h"
 #include "src/parser/composition_parser.h"
+#include "src/player/animax_ability.h"
 #include "src/player/animax_main_controller.h"
 #include "src/player/animax_playback_event_handler.h"
 #include "src/player/animax_player_context.h"
@@ -694,6 +695,55 @@ TEST_F(AnimaXRendererCompositionTest,
   EXPECT_FALSE(player_->IsAnimating());
   player_->OnShow(VisibilityState::kAttach);
   EXPECT_TRUE(player_->IsAnimating());
+}
+
+// A platform view without a size creates its surface only when it is told that
+// there is content, and until then the content cannot start.
+TEST_F(AnimaXRendererCompositionTest,
+       SubmitComposition_WithoutSurface_StartsOnceTheAbilityCreatesOne) {
+  struct SurfaceAbility final : AnimaXAbility {
+    void OnCompositionInstalled() override {
+      ++installed;
+      if (auto view = player.lock()) {
+        view->CreateSurface(
+            [] { return std::make_unique<MockAnimaXSurface>(1, 1); });
+      }
+    }
+    std::weak_ptr<AnimaXPlayer> player;
+    std::atomic<int> installed{0};
+  };
+  auto ability = std::make_shared<SurfaceAbility>();
+  auto composition_ready = std::make_shared<std::atomic<int>>(0);
+  player_->Destroy();
+  player_ = AnimaXPlayerBuilder()
+                .SetScale(1.0f)
+                .SetVSyncMonitor(std::make_shared<IdleVSyncMonitor>())
+                .SetAbility(ability)
+                .AddEventListener(
+                    [composition_ready](std::weak_ptr<AnimaXPlayer>,
+                                        Event event, const EventParamMap&) {
+                      if (event == Event::kCompositionReady)
+                        ++*composition_ready;
+                    })
+                .Build();
+  ability->player = player_;
+  player_->SetAutoplay(true);
+  ASSERT_NO_FATAL_FAILURE(UseCompositionHost());
+
+  // Nothing is installed, so no surface is needed.
+  auto probe = std::make_shared<BindingProbe>();
+  player_->SubmitComposition(BeginBinding(*player_, 1, probe),
+                             MakeCommit(probe, {}));
+  ASSERT_TRUE(WaitForRenderer(*player_));
+  ExpectFailedOnce(*probe, "PreparationFailed");
+  EXPECT_EQ(0, ability->installed.load());
+
+  auto model = MakeBindingModel(30.f);
+  ASSERT_NO_FATAL_FAILURE(Install(2, model));
+  EXPECT_EQ(1, ability->installed.load());
+  EXPECT_DOUBLE_EQ(model->GetTimelineDurationMs(), InstalledDurationMs());
+  EXPECT_TRUE(player_->IsAnimating());
+  EXPECT_EQ(0, composition_ready->load());
 }
 
 TEST_F(AnimaXRendererCompositionTest,

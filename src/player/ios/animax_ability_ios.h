@@ -15,14 +15,20 @@ namespace animax {
 
 class AnimaXAbilityIOS : public AnimaXAbility {
  public:
-  explicit AnimaXAbilityIOS(AnimaXContext* context) : context_(context) {
+  // on_composition_installed runs on the main thread.
+  AnimaXAbilityIOS(AnimaXContext* context,
+                   dispatch_block_t on_composition_installed)
+      : context_(context), on_composition_installed_(on_composition_installed) {
     DCHECK(context);
+    DCHECK(on_composition_installed);
   }
 
   bool IsDownsampleVideoEnabled() const override;
+  void OnCompositionInstalled() override;
 
  private:
   AnimaXContext* context_;
+  dispatch_block_t on_composition_installed_;
 };
 
 }  // namespace animax
