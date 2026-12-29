@@ -29,6 +29,8 @@ if (is_android) {
     "harmony/gl_context_harmony.cc",
     "harmony/gl_context_harmony.h",
   ]
+} else {
+  base_gl_shared_sources += [ "gl_context_default.cc" ]
 }
 
 animax_source_set("gl") {

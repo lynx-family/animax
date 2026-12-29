@@ -4,15 +4,37 @@
 
 #include "src/player/android/animax_egl_surface.h"
 
+#include <chrono>
+#include <future>
+
 #include "base/include/platform/android/jni_utils.h"
 #include "base/include/platform/android/scoped_java_ref.h"
 #include "gtest/gtest.h"
 #include "src/base/gl/android/egl_util.h"
+#include "src/base/gl/gl_util.h"
+#include "src/base/thread/gpu_thread_handler.h"
 #include "src/base/thread/thread_assert.h"
 #include "src/player/android/android_native_window.h"
+#include "src/player/animax_player_context.h"
+#include "src/player/animax_renderer.h"
+#include "src/render/real_context.h"
+#include "src/render/surface_gl.h"
+#include "src/resource/asset/image_asset.h"
 using namespace lynx::animax;
 
 namespace {
+
+template <typename Test>
+void RunOnWorker(GPUThreadHolder& worker, Test test) {
+  auto done = std::make_shared<std::promise<void>>();
+  auto result = done->get_future();
+  worker.PostTask([done, test] {
+    test();
+    done->set_value();
+  });
+  ASSERT_EQ(result.wait_for(std::chrono::seconds(10)),
+            std::future_status::ready);
+}
 
 void CheckAnimaXEGLSurfaceInvalid(AnimaXEGLSurface& surface) {
   EXPECT_FALSE(surface.Valid());
@@ -77,6 +99,78 @@ class AnimaXEGLSurfaceTest : public ::testing::Test {
 };
 
 }  // namespace
+
+TEST_F(AnimaXEGLSurfaceTest, OnlyLastRendererReleasesExtraWorker) {
+  GPUThreadHolder primary(0);
+  GPUThreadHolder extra;
+  RunOnWorker(primary, [] {
+    std::weak_ptr<AnimaXPlaybackEventHandler> handler;
+    AnimaXRenderer renderer(handler);
+    ASSERT_TRUE(AnimaXEGLContext::Instance().MakeCurrent());
+    renderer.Init(std::make_shared<AnimaXPlayerContext>());
+    renderer.Destroy();
+    EXPECT_TRUE(IsEGLContextCurrent());
+  });
+  RunOnWorker(extra, [] {
+    std::weak_ptr<AnimaXPlaybackEventHandler> handler;
+    AnimaXRenderer first(handler), second(handler);
+    auto context = std::make_shared<AnimaXPlayerContext>();
+    ASSERT_TRUE(AnimaXEGLContext::Instance().MakeCurrent());
+    std::weak_ptr<skity::GPUContext> skity_context = GetGPUContext();
+    ASSERT_FALSE(skity_context.expired());
+    first.Init(context);
+    first.Init(context);
+    second.Init(context);
+    first.Destroy();
+    first.Destroy();
+    EXPECT_TRUE(IsEGLContextCurrent());
+    EXPECT_FALSE(skity_context.expired());
+    second.Destroy();
+    EXPECT_TRUE(skity_context.expired());
+    EXPECT_EQ(EGL_NO_CONTEXT, eglGetCurrentContext());
+    EXPECT_FALSE(MakeExistingEGLContextCurrent());
+
+    AnimaXRenderer next(handler);
+    ASSERT_TRUE(AnimaXEGLContext::Instance().MakeCurrent());
+    next.Init(context);
+    EXPECT_NE(GetGPUContext(), nullptr);
+    next.Destroy();
+    EXPECT_FALSE(MakeExistingEGLContextCurrent());
+  });
+}
+
+TEST_F(AnimaXEGLSurfaceTest, CachedImageDefersReleaseUntilNextIdle) {
+  GPUThreadHolder primary(0);
+  GPUThreadHolder extra;
+  auto asset = std::make_shared<ImageAsset>(ImageAssetModel{});
+  RunOnWorker(extra, [asset] {
+    std::weak_ptr<AnimaXPlaybackEventHandler> handler;
+    AnimaXRenderer first(handler);
+    ASSERT_TRUE(AnimaXEGLContext::Instance().MakeCurrent());
+    const auto egl = eglGetCurrentContext();
+    ASSERT_NE(GetGPUContext(), nullptr);
+    RealContext context(GetGPUContext().get());
+    static constexpr uint32_t pixel = 0xffffffff;
+    asset->SetBitmap(Bitmap::MakeRGBA(
+        1, 1, &pixel, [](const void*) {}, nullptr));
+    first.Init(std::make_shared<AnimaXPlayerContext>());
+    EXPECT_TRUE(asset->GetImage(&context));
+    first.Destroy();
+    ASSERT_TRUE(MakeExistingEGLContextCurrent());
+    EXPECT_EQ(egl, eglGetCurrentContext());
+  });
+
+  // Releasing the cached image off the worker must not tear down its context.
+  asset->ResetModel({});
+  RunOnWorker(extra, [] {
+    EXPECT_TRUE(IsEGLContextCurrent());
+    std::weak_ptr<AnimaXPlaybackEventHandler> handler;
+    AnimaXRenderer second(handler);
+    second.Init(std::make_shared<AnimaXPlayerContext>());
+    second.Destroy();
+    EXPECT_FALSE(MakeExistingEGLContextCurrent());
+  });
+}
 
 TEST_F(AnimaXEGLSurfaceTest, DefaultConstructor) {
   auto surface = AnimaXEGLSurface{};

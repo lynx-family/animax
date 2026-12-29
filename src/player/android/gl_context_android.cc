@@ -4,6 +4,8 @@
 
 #include "src/player/android/gl_context_android.h"
 
+#include <optional>
+
 #include "base/include/no_destructor.h"
 #include "src/base/gl/android/egl_util.h"
 #include "src/base/gl/gl_util.h"
@@ -11,6 +13,36 @@
 
 namespace lynx {
 namespace animax {
+
+namespace {
+// Keep thread exit independent of EGL teardown. Only Instance creates GL
+// resources, and the owning worker explicitly resets them after Skity.
+std::optional<AnimaXEGLContext> &ThreadEGLContext() {
+  static thread_local base::NoDestructor<std::optional<AnimaXEGLContext>> slot;
+  return *slot;
+}
+}  // namespace
+
+AnimaXEGLContext &AnimaXEGLContext::Instance() {
+  auto &context = ThreadEGLContext();
+  if (!context) {
+    context.emplace(IsNoConfigContextSupported(),
+                    IsSurfacelessContextSupported());
+  }
+  return *context;
+}
+
+bool IsEGLContextCurrent() {
+  auto &context = ThreadEGLContext();
+  return context && context->Valid() && context->IsCurrent();
+}
+
+bool MakeExistingEGLContextCurrent() {
+  auto &context = ThreadEGLContext();
+  return context && context->Valid() && context->MakeCurrent();
+}
+
+void ResetEGLContext() { ThreadEGLContext().reset(); }
 
 AnimaXEGLContext::AnimaXEGLContext(bool is_no_config_context_supported,
                                    bool is_surfaceless_context_supported)
@@ -24,6 +56,15 @@ AnimaXEGLContext::AnimaXEGLContext(bool is_no_config_context_supported,
 }
 
 AnimaXEGLContext::~AnimaXEGLContext() {
+  if (context_ != EGL_NO_CONTEXT) {
+    if (IsCurrent()) {
+      ReleaseCurrent();
+    }
+    eglDestroyContext(display_, context_);
+  }
+  if (fake_surface_ != EGL_NO_SURFACE) {
+    eglDestroySurface(display_, fake_surface_);
+  }
   ANIMAX_LOGI("AnimaXEGLContext destruct");
 }
 
@@ -69,6 +110,9 @@ void AnimaXEGLContext::EnsureContext() {
                                             attrib_list_surface);
     if (fake_surface_ == EGL_NO_SURFACE) {
       ANIMAX_LOGE("Failed to create a fake surface for EGLContext");
+      // MakeCurrent may retry EnsureContext on this same instance.
+      eglDestroyContext(display_, context_);
+      context_ = EGL_NO_CONTEXT;
       return;
     }
   }
@@ -154,12 +198,6 @@ void AnimaXEGLContext::ReleaseCurrent() {
 bool AnimaXEGLContext::Valid() const { return is_valid_; }
 
 EGLConfig AnimaXEGLContext::Config() const { return config_; }
-
-AnimaXEGLContext& AnimaXEGLContext::Instance() {
-  static thread_local base::NoDestructor<AnimaXEGLContext> context{
-      IsNoConfigContextSupported(), IsSurfacelessContextSupported()};
-  return *context;
-}
 
 EGLDisplay AnimaXEGLContext::GetEGLDisplay() {
   if (display_ == EGL_NO_DISPLAY) {

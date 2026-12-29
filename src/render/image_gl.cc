@@ -8,6 +8,8 @@
 #include "skity/graphic/image.hpp"
 #include "src/base/thread/thread_assert.h"
 #include "src/render/image_gl_factory.h"
+#include "src/render/real_context.h"
+#include "src/render/surface_gl.h"
 #include "src/render/texture_info_gl.h"
 
 namespace lynx {
@@ -29,6 +31,10 @@ ImageGL::ImageGL(std::unique_ptr<Bitmap> bitmap, RealContext *real_context) {
           : skity::AlphaType::kUnpremul_AlphaType);
 
   image_ = CreateGLPixmapImage(pixmap, real_context);
+  if (real_context && image_ && image_->IsTextureBackend() &&
+      IsThreadGLContext(real_context->Get())) {
+    gpu_thread_usage_ = GPUThreadPool::AcquireExtraThreadUsage();
+  }
 }
 
 ImageGL::ImageGL(TextureInfo *texture, RealContext *real_context) {

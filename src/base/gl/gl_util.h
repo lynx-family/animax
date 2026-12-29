@@ -15,6 +15,11 @@
 namespace lynx {
 namespace animax {
 
+// Teardown must never create a context, including after partial initialization.
+bool IsEGLContextCurrent();
+bool MakeExistingEGLContextCurrent();
+void ResetEGLContext();
+
 ANIMAX_EXPORT void *GetGLProcLoader();
 void *LoadGLProc(const char *proc_name);
 

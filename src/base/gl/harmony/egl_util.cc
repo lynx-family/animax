@@ -6,7 +6,6 @@
 
 #include "base/include/no_destructor.h"
 #include "src/base/gl/gl_util.h"
-#include "src/base/gl/harmony/gl_context_harmony.h"
 #include "src/base/log/log.h"
 
 namespace {
@@ -129,7 +128,7 @@ bool DestroyEGLSurface(EGLDisplay display, EGLSurface surface) {
   }
   // Make surface_ not current to any thread, then eglDestroySurface will
   // destroy it immediately.
-  AnimaXEGLContext::Instance().MakeCurrent(EGL_NO_SURFACE, EGL_NO_SURFACE);
+  MakeExistingEGLContextCurrent();
   if (eglDestroySurface(display, surface) != EGL_TRUE) {
     ANIMAX_LOGE("Failed to destroy egl surface.")
     return false;
