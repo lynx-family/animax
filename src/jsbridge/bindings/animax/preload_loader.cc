@@ -23,7 +23,7 @@
 #include "src/jsbridge/bindings/animax/preloaded_resource.h"
 #include "src/parser/alpha_player_asset/alpha_player_asset_parser.h"
 #include "src/resource/composition_loader/composition_model_pipeline.h"
-#include "src/resource/composition_loader/preloaded_asset_loader.h"
+#include "src/resource/preload/preloaded_asset.h"
 #include "src/resource/uri/uri_util.h"
 #include "third_party/binding/napi/callback_helper.h"
 
@@ -190,13 +190,13 @@ bool ReadCompositionOptions(Napi::Object options, CompositionLoadInfo& result) {
   return !env.IsExceptionPending();
 }
 
-bool ReadImageOptions(Napi::Object options, ResourceRequest& request) {
+bool ReadImageOptions(Napi::Object options, uint32_t& width_result,
+                      uint32_t& height_result) {
   auto env = options.Env();
   auto width = options.Get("width");
   if (env.IsExceptionPending()) return false;
   auto height = options.Get("height");
   if (env.IsExceptionPending()) return false;
-  request.image_size_mode = ImageSizeMode::kOriginal;
   if (width.IsUndefined() && height.IsUndefined()) {
     return true;
   }
@@ -212,9 +212,8 @@ bool ReadImageOptions(Napi::Object options, ResourceRequest& request) {
         options.Env(),
         "width and height must both fit the decoder's positive int32 range");
   }
-  request.width = width.As<Napi::Number>().Uint32Value();
-  request.height = height.As<Napi::Number>().Uint32Value();
-  request.image_size_mode = ImageSizeMode::kExact;
+  width_result = width.As<Napi::Number>().Uint32Value();
+  height_result = height.As<Napi::Number>().Uint32Value();
   return true;
 }
 
@@ -331,15 +330,16 @@ Napi::Value LoadResource(const Napi::CallbackInfo& info) {
                     "type must be image, audio, alphaVideo or font");
     return info.Env().Undefined();
   }
-  const bool image = type == ResourceType::kImage;
   std::string uri;
   Napi::Object options;
-  ResourceRequest request{};
+  uint32_t width = 0;
+  uint32_t height = 0;
   if (!ReadArguments(info, 1, uri, options) ||
-      (image && !ReadImageOptions(options, request))) {
+      (type == ResourceType::kImage &&
+       !ReadImageOptions(options, width, height))) {
     return info.Env().Undefined();
   }
-  if (!image) {
+  if (type != ResourceType::kImage) {
     auto keys = options.GetPropertyNames();
     if (info.Env().IsExceptionPending()) return info.Env().Undefined();
     if (keys.Length() != 0) {
@@ -348,17 +348,6 @@ Napi::Value LoadResource(const Napi::CallbackInfo& info) {
       return info.Env().Undefined();
     }
   }
-  request.type = image ? ResourceRequestType::kLoadBitmap
-                 : type == ResourceType::kFont
-                     ? ResourceRequestType::kLoadRawData
-                     : ResourceRequestType::kDownloadToLocal;
-  request.uri_info = {
-      ParseUriScheme(uri),
-      image                          ? UriInfo::ContentType::kImage
-      : type == ResourceType::kAudio ? UriInfo::ContentType::kAudio
-      : type == ResourceType::kFont  ? UriInfo::ContentType::kFont
-                                     : UriInfo::ContentType::kVideo,
-      std::move(uri)};
   auto host = PreloadHost::FromEnv(info.Env());
   auto callback = MakeCallback(info, 3, host);
   if (!callback) return info.Env().Undefined();
@@ -366,15 +355,15 @@ Napi::Value LoadResource(const Napi::CallbackInfo& info) {
   // or Player. Start loading on Resource, as model requests do, and recheck the
   // host after dispatch. Only LoadCallback publishes a wrapper to the JS Env.
   host->GetCapabilities([callback, weak_host = std::weak_ptr<PreloadHost>(host),
-                         type, request = std::move(request)](
-                            PreloadHostCapabilities capabilities,
-                            std::string error) mutable {
+                         type, uri = std::move(uri), width,
+                         height](PreloadHostCapabilities capabilities,
+                                 std::string error) mutable {
     if (!error.empty()) {
       callback->Fail("EnvironmentUnavailable", std::move(error));
       return;
     }
     GetAnimaXResourceThread()->PostTask(
-        [callback, weak_host, type, request = std::move(request),
+        [callback, weak_host, type, uri = std::move(uri), width, height,
          loader = std::move(capabilities.resource_loader)]() mutable {
           auto host = weak_host.lock();
           if (!host || !host->IsValid()) {
@@ -382,49 +371,38 @@ Napi::Value LoadResource(const Napi::CallbackInfo& info) {
                            "Preload host is unavailable");
             return;
           }
-          auto font_uri = type == ResourceType::kFont ? request.uri_info.uri
-                                                      : std::string{};
-          LoadPreloadedAsset(
-              type, std::move(request), std::move(loader),
-              [callback, type, font_uri = std::move(font_uri)](
-                  PreloadedAssetResponse response) mutable {
-                if (response.result.error) {
-                  callback->Fail(
-                      response.result.error.code == kNoSuchLoader
-                          ? "UnsupportedCapability"
-                      : response.stage == PreloadedAssetStage::kPrepare
-                          ? "PreparationFailed"
-                          : "LoadFailed",
-                      std::move(response.result.error.message));
+          PreloadedAsset::Load(
+              type, std::move(uri), width, height, std::move(loader),
+              [callback, type](std::shared_ptr<PreloadedAsset> asset,
+                               PreloadError error) {
+                if (!error.IsSuccess()) {
+                  callback->Fail(std::move(error.code),
+                                 std::move(error.message));
                   return;
                 }
-                callback->Complete([response = std::move(response), type,
-                                    font_uri = std::move(font_uri)](
+                callback->Complete([asset = std::move(asset), type](
                                        Napi::Env env, const auto& host) mutable
                                    -> Napi::Value {
                   if (type == ResourceType::kImage) {
-                    auto resource = std::make_unique<PreloadedImage>(
-                        std::move(response.bitmap),
-                        std::move(response.image_request),
-                        response.payload_bytes);
+                    auto resource =
+                        std::make_unique<PreloadedImage>(std::move(asset));
                     resource->SetHost(host);
                     return NapiImage::Wrap(std::move(resource), env);
                   }
                   if (type == ResourceType::kAudio) {
-                    auto resource = std::make_unique<PreloadedAudio>(
-                        std::move(response.audio), response.payload_bytes);
+                    auto resource =
+                        std::make_unique<PreloadedAudio>(std::move(asset));
                     resource->SetHost(host);
                     return NapiPreloadedAudio::Wrap(std::move(resource), env);
                   }
                   if (type == ResourceType::kFont) {
-                    auto resource = std::make_unique<PreloadedFont>(
-                        std::move(response.font_data), std::move(font_uri),
-                        response.payload_bytes);
+                    auto resource =
+                        std::make_unique<PreloadedFont>(std::move(asset));
                     resource->SetHost(host);
                     return NapiFont::Wrap(std::move(resource), env);
                   }
-                  auto resource = std::make_unique<PreloadedAlphaVideo>(
-                      std::move(response.video), response.payload_bytes);
+                  auto resource =
+                      std::make_unique<PreloadedAlphaVideo>(std::move(asset));
                   resource->SetHost(host);
                   return NapiAlphaVideo::Wrap(std::move(resource), env);
                 });
