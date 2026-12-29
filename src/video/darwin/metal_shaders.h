@@ -20,6 +20,10 @@ typedef enum FragmentTextureIndex {
   FragmentTextureIndexTexture = 0,
 } FragmentTextureIndex;
 
+typedef enum FragmentBufferIndex {
+  FragmentBufferIndexOpaque = 0,
+} FragmentBufferIndex;
+
 typedef struct {
   vector_float4 position;
   vector_float2 rgb_texture_coordinate;
@@ -40,6 +44,10 @@ typedef enum VertexInputIndex {
 typedef enum FragmentTextureIndex {
   FragmentTextureIndexTexture = 0,
 } FragmentTextureIndex;
+
+typedef enum FragmentBufferIndex {
+  FragmentBufferIndexOpaque = 0,
+} FragmentBufferIndex;
 
 typedef struct {
   vector_float4 position;
@@ -66,11 +74,12 @@ vertex RasterizerData vertexShader(uint vertexID [[ vertex_id ]],
 }
 
 fragment float4 fragmentShader(RasterizerData input [[ stage_in ]],
-                               texture2d<float> texture [[ texture(FragmentTextureIndexTexture) ]])
+                               texture2d<float> texture [[ texture(FragmentTextureIndexTexture) ]],
+                               constant bool &opaque [[ buffer(FragmentBufferIndexOpaque) ]])
 {
     constexpr sampler textureSampler (mag_filter::linear, min_filter::linear);
     float3 rgb = texture.sample(textureSampler, input.rgb_texture_coordinate).rgb;
-    float alpha = texture.sample(textureSampler, input.alpha_texture_coordinate).r;
+    float alpha = opaque ? 1.0 : texture.sample(textureSampler, input.alpha_texture_coordinate).r;
     return float4(min(rgb, float3(alpha)), alpha);
 }
 )";

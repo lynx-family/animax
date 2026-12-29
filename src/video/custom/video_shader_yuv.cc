@@ -63,6 +63,7 @@ uniform sampler2D textureU;
 uniform sampler2D textureV;
 uniform vec4 rgbFrame;
 uniform vec4 aFrame;
+uniform bool opaque;
 
 const mat3 YUV_TO_RGB_MATRIX = mat3(
     1.1643835616,  0.0000000000,  1.7927410714,
@@ -95,12 +96,14 @@ void main() {
     float u = texture(textureU, rgbCoord).r;
     float v = texture(textureV, rgbCoord).r;
 
-    float ay = texture(textureY, alphaCoord).r;
-    float au = texture(textureU, alphaCoord).r;
-    float av = texture(textureV, alphaCoord).r;
-
     vec3 rgbColor = yuvToRgb(y, u, v);
-    float alpha = yuvToR(ay, au, av);
+    float alpha = 1.0;
+    if (!opaque) {
+        float ay = texture(textureY, alphaCoord).r;
+        float au = texture(textureU, alphaCoord).r;
+        float av = texture(textureV, alphaCoord).r;
+        alpha = yuvToR(ay, au, av);
+    }
 
     fragColor = vec4(min(rgbColor, vec3(alpha)), alpha);
 }

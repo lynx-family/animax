@@ -185,6 +185,10 @@ void VideoShaderDarwin::Draw(std::unique_ptr<TextureInfo> texture_info,
   // Set fragment texture
   [render_encoder setFragmentTexture:input_texture atIndex:FragmentTextureIndexTexture];
 
+  // Set whether the fragment shader skips the alpha part
+  bool opaque = IsOpaque(a_frame_);
+  [render_encoder setFragmentBytes:&opaque length:sizeof(opaque) atIndex:FragmentBufferIndexOpaque];
+
   // Draw
   [render_encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 
