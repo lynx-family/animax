@@ -4,12 +4,17 @@
 
 #import <AnimaX/AnimaXServiceCenter.h>
 #import <AnimaX/AnimaXServiceRegistry.h>
+#include <mutex>
 
 @interface AnimaXServiceRegistry ()
 @property(nonatomic, strong) NSMutableDictionary<NSString *, id<AnimaXService>> *services;
 @end
 
-@implementation AnimaXServiceRegistry
+@implementation AnimaXServiceRegistry {
+  // Guards the services, since compositions can be loaded on any thread, which looks up services.
+  // What is removed is released after unlocking, because that can run the app's code.
+  std::mutex _mutex;
+}
 
 - (instancetype)initWithScope:(AnimaXServiceScope *)scope {
   self = [super init];
@@ -26,6 +31,9 @@
   }
 
   NSString *key = NSStringFromProtocol(proto);
+  // Both steps are one read, so that a service that moves between the tables is not missed. The
+  // service center never calls back, so it can be locked while this is.
+  std::lock_guard<std::mutex> lock(_mutex);
   // 1) Attempt retrieval from instance-level registry
   id<AnimaXService> service = self.services[key];
   // 2) If not found, fallback to global service center with the same scope
@@ -40,7 +48,12 @@
     return;
   }
   NSString *key = NSStringFromProtocol(proto);
-  self.services[key] = impl;
+  NS_VALID_UNTIL_END_OF_SCOPE id<AnimaXService> replaced;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    replaced = self.services[key];
+    self.services[key] = impl;
+  }
 }
 
 - (void)unregisterService:(Protocol *)proto {
@@ -48,11 +61,21 @@
     return;
   }
   NSString *key = NSStringFromProtocol(proto);
-  [self.services removeObjectForKey:key];
+  NS_VALID_UNTIL_END_OF_SCOPE id<AnimaXService> removed;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    removed = self.services[key];
+    [self.services removeObjectForKey:key];
+  }
 }
 
 - (void)releaseAll {
-  [self.services removeAllObjects];
+  NS_VALID_UNTIL_END_OF_SCOPE NSDictionary *removed;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    removed = [self.services copy];
+    [self.services removeAllObjects];
+  }
 }
 
 @end

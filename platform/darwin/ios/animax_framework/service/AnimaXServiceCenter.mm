@@ -5,6 +5,7 @@
 #import <AnimaX/AnimaXServiceCenter.h>
 #import <AnimaX/DefaultAnimaXSettingService.h>
 #import <objc/runtime.h>
+#include <mutex>
 #include "src/base/log/log.h"
 
 @interface DefaultAnimaXSettingService (Private)
@@ -12,6 +13,9 @@
 @end
 
 @implementation AnimaXServiceCenter {
+  // Guards the services, including the dictionaries in them. What is removed is released after
+  // unlocking, because that can run the app's code.
+  std::mutex _mutex;
   NSMutableDictionary<AnimaXServiceScope *, NSMutableDictionary<NSString *, id<AnimaXService>> *>
       *_scopedServices;
 }
@@ -73,19 +77,21 @@
     return;
   }
 
-  NSMutableDictionary<NSString *, id<AnimaXService>> *servicesForScope = _scopedServices[scope];
-  if (!servicesForScope) {
-    servicesForScope = [NSMutableDictionary dictionary];
-    _scopedServices[scope] = servicesForScope;
-  }
-
   NSString *key = NSStringFromProtocol(proto);
-  if (servicesForScope[key]) {
-    ANIMAX_LOGE("Failed to register: " << key.UTF8String << " is already registered in scope "
-                                       << scope.description.UTF8String);
-    return;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    NSMutableDictionary<NSString *, id<AnimaXService>> *servicesForScope = _scopedServices[scope];
+    if (!servicesForScope) {
+      servicesForScope = [NSMutableDictionary dictionary];
+      _scopedServices[scope] = servicesForScope;
+    }
+    if (!servicesForScope[key]) {
+      servicesForScope[key] = impl;
+      return;
+    }
   }
-  servicesForScope[key] = impl;
+  ANIMAX_LOGE("Failed to register: " << key.UTF8String << " is already registered in scope "
+                                     << scope.description.UTF8String);
 }
 
 - (nullable id<AnimaXService>)getServiceWithScope:(AnimaXServiceScope *)scope
@@ -93,22 +99,25 @@
   if (!proto || !scope) {
     return nil;
   }
-  NSMutableDictionary<NSString *, id<AnimaXService>> *servicesForScope = _scopedServices[scope];
-  if (!servicesForScope) {
-    return nil;
-  }
   NSString *key = NSStringFromProtocol(proto);
-  return servicesForScope[key];
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    // Retained before unlocking.
+    id<AnimaXService> service = _scopedServices[scope][key];
+    return service;
+  }
 }
 
 - (void)unregisterServiceWithScope:(AnimaXServiceScope *)scope protocol:(Protocol *)proto {
   if (!scope || !proto) {
     return;
   }
-  NSMutableDictionary<NSString *, id<AnimaXService>> *servicesForScope = _scopedServices[scope];
-  if (servicesForScope) {
-    NSString *key = NSStringFromProtocol(proto);
-    [servicesForScope removeObjectForKey:key];
+  NSString *key = NSStringFromProtocol(proto);
+  NS_VALID_UNTIL_END_OF_SCOPE id<AnimaXService> removed;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    removed = _scopedServices[scope][key];
+    [_scopedServices[scope] removeObjectForKey:key];
   }
 }
 
@@ -116,9 +125,11 @@
   if (!scope) {
     return;
   }
-  NSMutableDictionary<NSString *, id<AnimaXService>> *servicesForScope = _scopedServices[scope];
-  if (servicesForScope) {
-    [servicesForScope removeAllObjects];
+  NS_VALID_UNTIL_END_OF_SCOPE NSDictionary *removed;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    removed = _scopedServices[scope];
+    [_scopedServices removeObjectForKey:scope];
   }
 }
 
