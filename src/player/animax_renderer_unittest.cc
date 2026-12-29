@@ -39,6 +39,7 @@
 #include "src/player/vsync_dispatcher.h"
 #include "src/render/canvas.h"
 #include "src/resource/asset/image_asset.h"
+#include "src/resource/asset/video_asset.h"
 
 using namespace lynx::animax;
 
@@ -1935,6 +1936,192 @@ TEST_F(AnimaXLayerAnimationTest, BoundCompositionReplacementCancelsAnimation) {
   ASSERT_EQ(std::future_status::ready, result.wait_for(kBindingTimeout));
   EXPECT_EQ(Result::kCancelled, result.get());
   EXPECT_TRUE(bound_player_->IsCurrentInstallation(2));
+}
+
+}  // namespace
+
+namespace {
+
+// Fires only when the test asks for a frame.
+class FrameClock final : public VSyncMonitor {
+ public:
+  void AsyncRequestVSync(Callback callback) override {
+    RequestVSync(std::move(callback));
+  }
+  void RequestVSync(Callback callback) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    callback_ = std::move(callback);
+  }
+
+  void Fire(int64_t time_ms) {
+    std::promise<void> done;
+    GetAnimaXMainThread()->PostTask([&] {
+      Callback callback;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        callback = std::move(callback_);
+      }
+      if (callback) callback(time_ms * 1000000);
+      done.set_value();
+    });
+    done.get_future().wait();
+  }
+
+ private:
+  std::mutex mutex_;
+  Callback callback_;
+};
+
+// A new surface shows the current frame again without moving the playback.
+class AnimaXRedrawTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    player_ = AnimaXPlayerBuilder()
+                  .SetScale(1.0f)
+                  .SetVSyncMonitor(vsync_)
+                  .AddEventListener(
+                      [updates = updates_](std::weak_ptr<AnimaXPlayer>,
+                                           Event event, const EventParamMap&) {
+                        if (event == Event::kUpdate) ++*updates;
+                      })
+                  .Build();
+    player_->SetAutoplay(false);
+    Resize(1);
+    // Frames 10 to 70.
+    model_->Init(std::make_unique<RectF>(0, 0, 100, 100), 10.f, 70.f, 30.f,
+                 false);
+    player_->SetComposition(model_);
+    EXPECT_TRUE(WaitForRenderer(*player_));
+    EXPECT_DOUBLE_EQ(10, player_->GetCurrentFrame());
+    // Only what has been drawn is drawn again.
+    EXPECT_TRUE(WaitForRenderer(*player_));
+    EXPECT_EQ(1, drawn_);
+  }
+
+  void TearDown() override {
+    player_->Destroy();
+    EXPECT_TRUE(WaitForRenderer(*player_));
+  }
+
+  void Resize(int32_t size) {
+    player_->UpdateSurface([this, size](std::unique_ptr<AnimaXSurface>) {
+      return MakeSurface(size);
+    });
+    EXPECT_TRUE(WaitForRenderer(*player_));
+  }
+
+  virtual std::unique_ptr<AnimaXSurface> MakeSurface(int32_t size) {
+    return std::make_unique<LayerAnimationSurface>(drawn_, size, size);
+  }
+
+  int drawn_ = 0;
+  // Counts the events of subscribed frames.
+  std::shared_ptr<std::atomic<int>> updates_ =
+      std::make_shared<std::atomic<int>>(0);
+  std::shared_ptr<CompositionModel> model_ =
+      std::make_shared<CompositionModel>(1.0f);
+  std::shared_ptr<FrameClock> vsync_ = std::make_shared<FrameClock>();
+  std::shared_ptr<AnimaXPlayer> player_;
+};
+
+TEST_F(AnimaXRedrawTest, KeepsTheFrameOfAModelThatStartsLate) {
+  Resize(100);
+  EXPECT_DOUBLE_EQ(10, player_->GetCurrentFrame());
+  player_->Seek(20);
+  EXPECT_DOUBLE_EQ(30, player_->GetCurrentFrame());
+  Resize(200);
+  EXPECT_DOUBLE_EQ(30, player_->GetCurrentFrame());
+  EXPECT_TRUE(WaitForRenderer(*player_));
+  EXPECT_EQ(4, drawn_);
+}
+
+TEST_F(AnimaXRedrawTest, KeepsTheProgressAfterASeekInAReversedLoop) {
+  player_->SetLoop(true);
+  player_->SetAutoReverse(true);
+  player_->Play();
+  vsync_->Fire(0);
+  vsync_->Fire(2100);
+  EXPECT_DOUBLE_EQ(13, player_->GetCurrentFrame());
+  player_->Pause();
+  // A seek counts from the first loop, which is not reversed.
+  player_->Seek(15);
+  EXPECT_DOUBLE_EQ(0.25, player_->GetProgress());
+
+  Resize(100);
+  EXPECT_DOUBLE_EQ(25, player_->GetCurrentFrame());
+  EXPECT_DOUBLE_EQ(0.25, player_->GetProgress());
+}
+
+TEST_F(AnimaXRedrawTest, DoesNotReportTheFrameAgain) {
+  player_->SubscribeUpdateEvents({20, 70}, true);
+  player_->Play();
+  vsync_->Fire(0);
+  vsync_->Fire(3000);
+  EXPECT_DOUBLE_EQ(70, player_->GetCurrentFrame());
+  EXPECT_EQ(2, updates_->load());
+
+  Resize(100);
+  EXPECT_DOUBLE_EQ(70, player_->GetCurrentFrame());
+  EXPECT_EQ(2, updates_->load());
+
+  // The next segment reports its frames.
+  player_->PlaySegment(10, 40);
+  vsync_->Fire(4000);
+  vsync_->Fire(4500);
+  EXPECT_DOUBLE_EQ(25, player_->GetCurrentFrame());
+  EXPECT_EQ(3, updates_->load());
+}
+
+// Models with videos show whole frames, but the playback keeps the fractions.
+class AnimaXVideoRedrawTest : public AnimaXRedrawTest {
+ protected:
+  class Video : public VideoAsset {
+   public:
+    Video() : VideoAsset(VideoAssetModel{}) {}
+    bool PrepareFrameData(const std::string&) override { return true; }
+    int32_t GetFrameCount() const override { return 48; }
+  };
+  // Videos are not supported on software surfaces.
+  class Surface : public LayerAnimationSurface {
+   public:
+    using LayerAnimationSurface::LayerAnimationSurface;
+    AnimaXBackend Type() const override { return AnimaXBackend::kMetal; }
+  };
+
+  std::unique_ptr<AnimaXSurface> MakeSurface(int32_t size) override {
+    return std::make_unique<Surface>(drawn_, size, size);
+  }
+
+  void SetUp() override {
+    model_->GetVideos()["video"] = std::make_shared<Video>();
+    AnimaXRedrawTest::SetUp();
+  }
+};
+
+TEST_F(AnimaXVideoRedrawTest, KeepsTheFractionsOfTheFrame) {
+  player_->Play();
+  vsync_->Fire(0);
+  // Each step is 0.48 frames.
+  for (int i = 1; i <= 10; ++i) {
+    vsync_->Fire(i * 16);
+    Resize(100 + i);
+  }
+  EXPECT_DOUBLE_EQ(15, player_->GetCurrentFrame());
+}
+
+TEST_F(AnimaXRedrawTest, DoesNotMoveAStoppedPlayback) {
+  player_->Play();
+  vsync_->Fire(0);
+  vsync_->Fire(500);
+  EXPECT_DOUBLE_EQ(25, player_->GetCurrentFrame());
+  player_->Stop();
+  Resize(100);
+  EXPECT_DOUBLE_EQ(25, player_->GetCurrentFrame());
+
+  // It resumes from the beginning, as without the new surface.
+  player_->Resume();
+  vsync_->Fire(1000);
+  EXPECT_DOUBLE_EQ(10, player_->GetCurrentFrame());
 }
 
 }  // namespace
