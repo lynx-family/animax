@@ -9,6 +9,8 @@
 #include <list>
 #include <unordered_map>
 
+#include "base/include/fml/memory/ref_counted.h"
+#include "base/include/fml/memory/ref_ptr.h"
 #include "base/include/fml/thread.h"
 
 namespace lynx {
@@ -17,6 +19,11 @@ namespace animax {
 using ThreadPtr = std::unique_ptr<fml::Thread>;
 using IndexIterator = std::list<size_t>::iterator;
 using RunnerPtr = fml::RefPtr<fml::TaskRunner>;
+
+// Shared by an extra worker, its renderers and their cached GL images.
+// It owns no graphics resources, so images can release it on any thread.
+struct GPUThreadUsage final : public fml::RefCountedThreadSafe<GPUThreadUsage> {
+};
 
 // Thread pool implementation for managing GPU threads
 class GPUThreadPool {
@@ -27,6 +34,11 @@ class GPUThreadPool {
   };
 
   static GPUThreadPool& Instance();
+  // Empty on the default worker and outside this pool.
+  static fml::RefPtr<GPUThreadUsage> AcquireExtraThreadUsage();
+  // Returns true when only the owning worker still holds a reference.
+  static bool ReleaseExtraThreadUsage(fml::RefPtr<GPUThreadUsage>& usage);
+
   IndexedRunner AcquireThreadRunner();
   IndexedRunner AcquireThreadRunner(size_t index);
   void ReleaseThreadRunner(size_t index);

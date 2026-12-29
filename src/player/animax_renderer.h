@@ -17,6 +17,7 @@
 #include "include/property/layer_property_animation.h"
 #include "src/base/monitor/metrics_data_source.h"
 #include "src/base/monitor/timestamp_recorder.h"
+#include "src/base/thread/gpu_thread_pool.h"
 #include "src/model/rect_model.h"
 #include "src/property/property_updater.h"
 
@@ -146,6 +147,7 @@ class AnimaXRenderer : public MetricsDataSource {
   void StartAnimationIfNeeded();
   void StartAnimation();
 
+  fml::RefPtr<GPUThreadUsage> gpu_thread_usage_;
   std::unique_ptr<AnimaXSurface> surface_;
   bool has_surface_before_ = false;
 

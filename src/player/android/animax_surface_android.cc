@@ -8,6 +8,7 @@
 
 #include "base/include/platform/android/jni_utils.h"
 #include "src/base/gl/android/egl_util.h"
+#include "src/base/gl/gl_util.h"
 #include "src/base/log/log.h"
 #include "src/base/monitor/trace_event.h"
 #include "src/base/thread/thread_assert.h"
@@ -40,12 +41,12 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
         window_{std::move(window)},
         skip_redundant_make_current_{skip_redundant_make_current} {
     CreateDrawSurface(desc);
-    DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    DCHECK(IsEGLContextCurrent());
   }
 
   ~AnimaXSurfaceAndroidGL() override {
     ThreadAssert::Assert(ThreadAssert::Type::kGPU);
-    DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    DCHECK(IsEGLContextCurrent());
   }
 
   void Flush() override {

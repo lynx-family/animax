@@ -1,3 +1,7 @@
+// Copyright 2023 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
 #include "src/base/gl/gl_util.h"
 
 #include <GL/osmesa.h>
@@ -80,6 +84,16 @@ TEST(IsExtensionSupported, EmptyExtension) {
   auto extensions = SplitAndSortExtensions(
       "GL_OES_vertex_array_object GL_EXT_texture_filter_anisotropic");
   EXPECT_FALSE(IsExtensionSupported(extensions, ""));
+}
+
+TEST_F(GLUtilTestWithContext, EGLTeardownPreservesOSMesaContext) {
+  ASSERT_NE(context_, nullptr);
+  ASSERT_EQ(OSMesaGetCurrentContext(), context_);
+
+  EXPECT_FALSE(lynx::animax::IsEGLContextCurrent());
+  EXPECT_FALSE(lynx::animax::MakeExistingEGLContextCurrent());
+  lynx::animax::ResetEGLContext();
+  EXPECT_EQ(OSMesaGetCurrentContext(), context_);
 }
 
 TEST_F(GLUtilTestWithContext, IsGLExtensionSupported) {
