@@ -172,7 +172,7 @@ void AnimaXRenderer::UpdateSurfaceInternal(
     has_surface_before_ = true;
     StartAnimationIfNeeded();
   } else {
-    // When the surface changes, seek to the current frame, ensure it is
+    // When the surface changes, draw the current frame again, so that it is
     // rendered on the new surface.
     if (has_pending_layer_frame_) {
       DrawPendingLayerState();
@@ -1145,7 +1145,7 @@ void AnimaXRenderer::OnRerender() {
     if (controller_actor) {
       controller_actor->Act([id = installation_id_](auto& controller) {
         if (controller->IsCurrentInstallation(id)) {
-          controller->SeekToCurrentFrame();
+          controller->RedrawCurrentFrame();
         }
       });
     }

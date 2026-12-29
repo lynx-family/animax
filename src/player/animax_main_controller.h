@@ -68,7 +68,8 @@ class AnimaXMainController {
 
   // Value animator operations
   void SeekToFrame(double frame);
-  void SeekToCurrentFrame();
+  // Draws the current frame again, for example on a new surface.
+  void RedrawCurrentFrame();
   void SetLoop(bool loop);
   void SetLoopCount(const int32_t loop_count);
   void SetSpeed(double speed);

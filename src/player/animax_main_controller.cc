@@ -153,15 +153,13 @@ void AnimaXMainController::SeekToFrame(double frame) {
   value_animator_->SeekToFrame(frame);
 }
 
-void AnimaXMainController::SeekToCurrentFrame() {
+void AnimaXMainController::RedrawCurrentFrame() {
   if (!IsCurrentInstallation(model_meta_.installation_id)) return;
-  if (model_meta_.installation_id != 0 &&
-      model_meta_.end_frame <= model_meta_.start_frame) {
-    // A static model without a playback interval still needs Surface redraws.
-    OnProgress(0, model_meta_.start_frame);
-    return;
+  // Neither seek, which would move the playback, nor report the frame again.
+  if (auto player = weak_player_.lock()) {
+    player->OnProgress(current_progress_, current_frame_,
+                       model_meta_.installation_id);
   }
-  value_animator_->SeekToFrame(current_frame_, current_loop_);
 }
 
 void AnimaXMainController::SetLoop(bool loop) {
