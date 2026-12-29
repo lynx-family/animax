@@ -19,19 +19,17 @@ namespace lynx {
 namespace animax {
 
 class AnimaXPlayer;
-class AudioAsset;
-class Bitmap;
 class CompositionModel;
-class VideoAsset;
 class PreloadHost;
 class NapiOnResourceUpdateCallback;
 class NapiOnAssetsPreparedCallback;
 class CompositionOperation;
+class PreloadedAsset;
+class PreloadedAssetResource;
 class PreloadedImage;
 class PreloadedAudio;
 class PreloadedAlphaVideo;
 class PreloadedFont;
-class RawData;
 
 // Request snapshots needed to resolve default assets after independent loading.
 struct CompositionLoadInfo {
@@ -40,33 +38,30 @@ struct CompositionLoadInfo {
   bool enable_audio = false;
 };
 
-// Consumption requires transferring payload ownership; it is not disposal.
-enum class PreloadedResourceState { kAvailable, kConsumed, kDisposed };
-
 // JS references and external-memory notifications stay on the originating Env.
-// Resource tasks retain native storage independently: Env teardown can destroy
-// the JS wrapper while a queued task is still completing native cleanup.
+// The prepared data lives in core objects, which resource tasks reach
+// independently: Env teardown can destroy the JS wrapper while a queued task
+// is still completing native cleanup.
 class PreloadedResource : public binding::ImplBase {
  public:
   PreloadedResource(const PreloadedResource&) = delete;
   PreloadedResource& operator=(const PreloadedResource&) = delete;
 
-  int64_t GetMemoryUsage() const;
+  // Set before wrapping and read on the JS thread.
   std::shared_ptr<PreloadHost> GetHost() const;
   void SetHost(const std::shared_ptr<PreloadHost>& host);
 
   void OnWrapped() override;
-  void Dispose() override;
 
  protected:
-  struct Storage;
-  explicit PreloadedResource(std::shared_ptr<Storage> storage);
+  PreloadedResource() = default;
+  virtual int64_t GetMemoryUsage() const = 0;
   void SyncExternalMemory();
-  std::shared_ptr<Storage> storage_;
 
  private:
   friend class CompositionOperation;
-  friend class Composition;
+
+  std::weak_ptr<PreloadHost> host_;
 };
 
 // Owns a parsed model or an AlphaPlayer configuration, without a Player or
@@ -105,60 +100,59 @@ class Composition : public PreloadedResource {
             std::unique_ptr<NapiOnAssetsPreparedCallback> callback);
   void Dispose() override;
 
+ protected:
+  int64_t GetMemoryUsage() const override;
+
  private:
   struct Data;
   friend class CompositionOperation;
   void EnqueueOperation(std::shared_ptr<CompositionOperation> operation,
                         PreloadedResource* resource = nullptr);
-  void EnqueueUpdate(std::string resource_id, PreloadedResource* resource,
-                     ResourceType type,
+  void EnqueueUpdate(std::string resource_id, PreloadedAssetResource* resource,
                      std::unique_ptr<NapiOnResourceUpdateCallback> callback);
+
+  const std::shared_ptr<Data> data_;
 };
 
-class PreloadedImage : public PreloadedResource {
+// An image, audio, font or AlphaPlayer video loaded without a template.
+class PreloadedAssetResource : public PreloadedResource {
  public:
-  PreloadedImage(std::unique_ptr<Bitmap> bitmap, ResourceRequest request,
-                 int64_t payload_bytes);
-  ~PreloadedImage() override;
+  explicit PreloadedAssetResource(std::shared_ptr<PreloadedAsset> asset);
+  ~PreloadedAssetResource() override;
+
+  void Dispose() override;
+
+ protected:
+  int64_t GetMemoryUsage() const override;
 
  private:
-  struct Data;
-  friend class CompositionOperation;
+  friend class Composition;
+
+  const std::shared_ptr<PreloadedAsset> asset_;
 };
 
-class PreloadedAudio : public PreloadedResource {
+class PreloadedImage : public PreloadedAssetResource {
  public:
-  PreloadedAudio(std::shared_ptr<AudioAsset> asset, int64_t payload_bytes);
-  ~PreloadedAudio() override;
-
- private:
-  struct Data;
-  friend class CompositionOperation;
+  using PreloadedAssetResource::PreloadedAssetResource;
 };
 
-// Internal payload prepared without a template. Rendering creates its Font
-// lazily after transfer; the template still supplies family/name/style.
-class PreloadedFont : public PreloadedResource {
+class PreloadedAudio : public PreloadedAssetResource {
  public:
-  PreloadedFont(std::unique_ptr<RawData> data, std::string uri,
-                int64_t payload_bytes);
-  ~PreloadedFont() override;
-
- private:
-  struct Data;
-  friend class CompositionOperation;
+  using PreloadedAssetResource::PreloadedAssetResource;
 };
 
-// The public AlphaVideo wrapper owns prepared MP4 data. RGB/alpha regions
-// come from the target composition when the resource is injected.
-class PreloadedAlphaVideo : public PreloadedResource {
+// Rendering creates its Font lazily after transfer; the template still
+// supplies family, name and style.
+class PreloadedFont : public PreloadedAssetResource {
  public:
-  PreloadedAlphaVideo(std::shared_ptr<VideoAsset> asset, int64_t payload_bytes);
-  ~PreloadedAlphaVideo() override;
+  using PreloadedAssetResource::PreloadedAssetResource;
+};
 
- private:
-  struct Data;
-  friend class CompositionOperation;
+// Owns prepared MP4 data. RGB and alpha regions come from the target
+// composition when the resource is injected.
+class PreloadedAlphaVideo : public PreloadedAssetResource {
+ public:
+  using PreloadedAssetResource::PreloadedAssetResource;
 };
 
 void InstallPreloadBindings(Napi::Env env, Napi::Object& module);

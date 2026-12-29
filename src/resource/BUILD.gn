@@ -50,6 +50,8 @@ resource_shared_sources = [
   "loader/pipe_loader.h",
   "log_util.cc",
   "log_util.h",
+  "preload/preloaded_asset.cc",
+  "preload/preloaded_asset.h",
   "raw_data.cc",
   "resource_loader.h",
   "resource_loader_listener.h",

@@ -20,6 +20,7 @@
 #include "include/player/animax_player.h"
 #include "include/player/composition_binding.h"
 #include "include/resource/bitmap.h"
+#include "include/resource/raw_data.h"
 #include "src/base/log/log.h"
 #include "src/base/thread/task_runner.h"
 #include "src/jsbridge/bindings/animax/napi_alpha_video.h"
@@ -38,6 +39,7 @@
 #include "src/resource/asset/font_asset.h"
 #include "src/resource/asset/video_asset.h"
 #include "src/resource/composition_loader/preloaded_asset_loader.h"
+#include "src/resource/preload/preloaded_asset.h"
 #include "src/resource/uri/uri_util.h"
 #include "third_party/binding/common/object_ref.h"
 
@@ -107,24 +109,17 @@ Napi::Object PreparationReport(Napi::Env env,
 
 }  // namespace
 
-struct PreloadedResource::Storage {
-  explicit Storage(int64_t bytes) : memory_usage(bytes) { DCHECK(bytes >= 0); }
-  virtual ~Storage() = default;
-  virtual void Release() = 0;
-
-  // Serializes native transfer and release with dispose, including model
-  // construction, memory recounting and old payload destruction. Synchronous
-  // dispose and operation enqueueing may wait for this work. The lock is not
-  // held while downloading, decoding or invoking JS callbacks.
+// The composition's data and its call-order queue.
+struct Composition::Data {
+  // Serializes changes to the model with dispose, including model construction,
+  // memory recounting and old data destruction. Synchronous dispose and
+  // operation enqueueing may wait for this work. Not held while downloading,
+  // decoding or invoking JS callbacks.
   std::mutex mutex;
-  PreloadedResourceState state = PreloadedResourceState::kAvailable;
-  int64_t memory_usage;
-  std::weak_ptr<PreloadHost> host;
-};
+  PreloadState state = PreloadState::kAvailable;
+  int64_t memory_usage = 0;
 
-struct Composition::Data : PreloadedResource::Storage {
-  Data() : Storage(0) {}
-  void Release() override {
+  void Release() {
     model.reset();
     config.reset();
     pending_audio.reset();
@@ -172,47 +167,6 @@ struct Composition::Data : PreloadedResource::Storage {
   std::deque<std::shared_ptr<CompositionOperation>> updates;
 };
 
-struct PreloadedImage::Data : PreloadedResource::Storage {
-  Data(std::unique_ptr<Bitmap> value, ResourceRequest source, int64_t bytes)
-      : Storage(bytes), bitmap(std::move(value)), request(std::move(source)) {}
-  void Release() override {
-    bitmap.reset();
-    request = {};
-  }
-  std::unique_ptr<Bitmap> bitmap;
-  // The request that decoded the bitmap; recovery must repeat its size.
-  ResourceRequest request;
-};
-
-struct PreloadedAudio::Data : PreloadedResource::Storage {
-  Data(std::shared_ptr<AudioAsset> value, int64_t bytes)
-      : Storage(bytes), asset(std::move(value)) {
-    ANIMAX_CHECK(asset && asset.use_count() == 1);
-  }
-  void Release() override { asset.reset(); }
-  std::shared_ptr<AudioAsset> asset;
-};
-
-struct PreloadedFont::Data : PreloadedResource::Storage {
-  Data(std::unique_ptr<RawData> value, std::string source, int64_t bytes)
-      : Storage(bytes), data(std::move(value)), uri(std::move(source)) {}
-  void Release() override {
-    data.reset();
-    std::string{}.swap(uri);
-  }
-  std::unique_ptr<RawData> data;
-  std::string uri;
-};
-
-struct PreloadedAlphaVideo::Data : PreloadedResource::Storage {
-  Data(std::shared_ptr<VideoAsset> value, int64_t bytes)
-      : Storage(bytes), asset(std::move(value)) {
-    ANIMAX_CHECK(asset && asset.use_count() == 1);
-  }
-  void Release() override { asset.reset(); }
-  std::shared_ptr<VideoAsset> asset;
-};
-
 namespace {
 constexpr uint64_t kUpdateReferences = 0xb23db5d87f041a69;
 
@@ -228,60 +182,46 @@ struct UpdateReferences {
   std::unordered_map<uintptr_t, Entry> entries;
 };
 
-const char* UnavailableCode(PreloadedResourceState state) {
-  return state == PreloadedResourceState::kDisposed ? "Destroyed" : "Consumed";
+const char* UnavailableCode(PreloadState state) {
+  return state == PreloadState::kDisposed ? "Destroyed" : "Consumed";
 }
 }  // namespace
 
 class CompositionOperation
     : public std::enable_shared_from_this<CompositionOperation> {
  public:
-  CompositionOperation(std::shared_ptr<Composition::Data> composition,
-                       std::shared_ptr<PreloadedResource::Storage> resource,
-                       ResourceType type, std::string id,
-                       std::unique_ptr<NapiOnResourceUpdateCallback> callback,
-                       Napi::Env env)
-      : composition_(composition),
-        resource_(std::move(resource)),
-        type_(type),
-        id_(std::move(id)),
-        callback_(std::move(callback)),
-        runner_(env),
-        host_(composition->host) {}
+  // Replaces a resource slot. A null asset means the resource belongs to
+  // another Env or host.
+  CompositionOperation(Composition& owner, std::string id,
+                       std::shared_ptr<PreloadedAsset> asset,
+                       std::unique_ptr<NapiOnResourceUpdateCallback> callback)
+      : CompositionOperation(owner) {
+    id_ = std::move(id);
+    asset_ = std::move(asset);
+    callback_ = std::move(callback);
+  }
 
-  CompositionOperation(std::shared_ptr<Composition::Data> composition,
-                       bool retry_failed,
-                       std::unique_ptr<NapiOnAssetsPreparedCallback> callback,
-                       Napi::Env env)
-      : composition_(composition),
-        type_(ResourceType::kImage),
-        preparation_callback_(std::move(callback)),
-        retry_failed_(retry_failed),
-        runner_(env),
-        host_(composition->host) {}
+  CompositionOperation(Composition& owner, bool retry_failed,
+                       std::unique_ptr<NapiOnAssetsPreparedCallback> callback)
+      : CompositionOperation(owner) {
+    retry_failed_ = retry_failed;
+    preparation_callback_ = std::move(callback);
+  }
 
-  CompositionOperation(std::shared_ptr<Composition::Data> composition,
-                       std::string name, std::string value,
-                       std::unique_ptr<NapiOnResourceUpdateCallback> callback,
-                       Napi::Env env)
-      : composition_(composition),
-        type_(ResourceType::kUnknown),
-        id_(std::move(name)),
-        string_value_(std::move(value)),
-        callback_(std::move(callback)),
-        runner_(env),
-        host_(composition->host) {}
+  CompositionOperation(Composition& owner, std::string name, std::string value,
+                       std::unique_ptr<NapiOnResourceUpdateCallback> callback)
+      : CompositionOperation(owner) {
+    id_ = std::move(name);
+    string_value_ = std::move(value);
+    callback_ = std::move(callback);
+  }
 
-  CompositionOperation(std::shared_ptr<Composition::Data> composition,
-                       std::shared_ptr<AnimaXPlayer> player,
-                       std::unique_ptr<NapiOnAssetsPreparedCallback> callback,
-                       Napi::Env env)
-      : composition_(composition),
-        type_(ResourceType::kImage),
-        preparation_callback_(std::move(callback)),
-        runner_(env),
-        host_(composition->host),
-        player_(player) {}
+  CompositionOperation(Composition& owner, std::shared_ptr<AnimaXPlayer> player,
+                       std::unique_ptr<NapiOnAssetsPreparedCallback> callback)
+      : CompositionOperation(owner) {
+    player_ = player;
+    preparation_callback_ = std::move(callback);
+  }
 
   void BeginBinding(uint64_t token, uint64_t id) {
     auto player = player_.lock();
@@ -357,6 +297,12 @@ class CompositionOperation
 
  private:
   enum class Phase { kPending, kCommitted, kFailed };
+
+  explicit CompositionOperation(Composition& owner)
+      : composition_(owner.data_),
+        host_(owner.GetHost()),
+        runner_(owner.NapiEnv()) {}
+
   bool IsPending() const {
     return binding_request_ ? binding_request_->IsPending()
                             : phase_ == Phase::kPending;
@@ -374,7 +320,7 @@ class CompositionOperation
       message = "The composition host is unavailable";
       return "EnvironmentUnavailable";
     }
-    if (composition.state != PreloadedResourceState::kAvailable) {
+    if (composition.state != PreloadState::kAvailable) {
       message = "Composition is no longer editable";
       return UnavailableCode(composition.state);
     }
@@ -437,43 +383,41 @@ class CompositionOperation
       message = "The composition host is unavailable";
       return "EnvironmentUnavailable";
     }
-    if (composition.state != PreloadedResourceState::kAvailable) {
+    if (composition.state != PreloadState::kAvailable) {
       message = "Composition is no longer editable";
       return UnavailableCode(composition.state);
     }
-    if (resource_->state != PreloadedResourceState::kAvailable) {
+    if (asset_->state_ != PreloadState::kAvailable) {
       message = "Resource is no longer available";
-      return UnavailableCode(resource_->state);
+      return UnavailableCode(asset_->state_);
     }
 
     auto* model = composition.model.get();
-    if (type_ == ResourceType::kImage) {
-      auto image = std::static_pointer_cast<PreloadedImage::Data>(resource_);
+    const auto type = asset_->Type();
+    if (type == ResourceType::kImage) {
       if (!model || model->GetImages().find(id_) == model->GetImages().end() ||
           !model->GetImages().at(id_))
         return MissingSlot(composition, message);
-      composition.image_bytes[id_] = resource_->memory_usage;
+      composition.image_bytes[id_] = asset_->memory_usage_;
       auto& asset = *model->GetImages().at(id_);
-      asset.SetBitmap(std::move(image->bitmap));
-      asset.SetReloadRequest(std::exchange(image->request, {}));
-    } else if (type_ == ResourceType::kFont) {
-      auto font = std::static_pointer_cast<PreloadedFont::Data>(resource_);
+      asset.SetBitmap(std::move(asset_->bitmap_));
+      asset.SetReloadRequest(std::exchange(asset_->image_request_, {}));
+    } else if (type == ResourceType::kFont) {
       if (!model || model->GetFonts().find(id_) == model->GetFonts().end() ||
           !model->GetFonts().at(id_))
         return MissingSlot(composition, message);
       auto metadata = model->GetFonts().at(id_)->Model();
-      metadata.path = font->uri;
+      metadata.path = asset_->font_uri_;
       metadata.path_origin = FontPathOrigin::kFontUrl;
       // A fresh asset discards a previously parsed Font without changing the
       // old asset before all validation succeeds. SetRawData alone cannot do
       // it.
       auto replacement = std::make_shared<FontAsset>(std::move(metadata));
-      composition.font_bytes[id_] = resource_->memory_usage;
-      replacement->SetRawData(std::move(font->data));
+      composition.font_bytes[id_] = asset_->memory_usage_;
+      replacement->SetRawData(std::move(asset_->font_data_));
       model->GetFonts().at(id_) = std::move(replacement);
-      std::string{}.swap(font->uri);
-    } else if (type_ == ResourceType::kAudio) {
-      auto audio = std::static_pointer_cast<PreloadedAudio::Data>(resource_);
+      std::string{}.swap(asset_->font_uri_);
+    } else if (type == ResourceType::kAudio) {
       const bool alpha_audio = composition.config && id_ == "1" &&
                                composition.load_info.enable_audio;
       if (!alpha_audio &&
@@ -481,27 +425,26 @@ class CompositionOperation
            !model->GetAudios().at(id_)))
         return MissingSlot(composition, message);
       // Keep the prepared resource's actual source; only its slot ID changes.
-      auto metadata = audio->asset->Model();
+      auto metadata = asset_->audio_->Model();
       metadata.id = id_;
-      audio->asset->ResetModel(std::move(metadata));
+      asset_->audio_->ResetModel(std::move(metadata));
       if (model)
-        model->GetAudios().at(id_) = std::move(audio->asset);
+        model->GetAudios().at(id_) = std::move(asset_->audio_);
       else
-        composition.pending_audio = std::move(audio->asset);
+        composition.pending_audio = std::move(asset_->audio_);
     } else {
-      auto video =
-          std::static_pointer_cast<PreloadedAlphaVideo::Data>(resource_);
       const bool alpha_video = composition.config && id_ == "0";
       if (!alpha_video &&
           (!model || model->GetVideos().find(id_) == model->GetVideos().end() ||
            !model->GetVideos().at(id_)))
         return MissingSlot(composition, message);
-      const char* code = InstallVideo(composition, id_, video->asset, message);
+      const char* code =
+          InstallVideo(composition, id_, asset_->video_, message);
       if (code) return code;
     }
-    composition.failures.erase({type_, id_});
-    resource_->state = PreloadedResourceState::kConsumed;
-    resource_->memory_usage = 0;
+    composition.failures.erase({type, id_});
+    asset_->state_ = PreloadState::kConsumed;
+    asset_->memory_usage_ = 0;
     composition.Recount();
     return nullptr;
   }
@@ -703,7 +646,7 @@ class CompositionOperation
       std::lock_guard<std::mutex> lock(data->mutex);
       if (!IsPending()) return;
       auto host = host_.lock();
-      if (data->state != PreloadedResourceState::kAvailable) {
+      if (data->state != PreloadState::kAvailable) {
         code = UnavailableCode(data->state);
         message = "Composition is no longer editable";
       } else if (!host || !host->IsValid()) {
@@ -790,8 +733,7 @@ class CompositionOperation
     {
       std::lock_guard<std::mutex> lock(data->mutex);
       if (!IsPending()) return;
-      if (data->state == PreloadedResourceState::kAvailable && host &&
-          host->IsValid())
+      if (data->state == PreloadState::kAvailable && host && host->IsValid())
         requests = CollectRequests(*data);
     }
     if (requests.empty() || !host || !host->IsValid()) {
@@ -837,13 +779,13 @@ class CompositionOperation
         return;
       }
       float scale;
-      PreloadedResourceState state;
+      PreloadState state;
       {
         std::lock_guard<std::mutex> lock(data->mutex);
         scale = data->load_info.scale;
         state = data->state;
       }
-      if (state != PreloadedResourceState::kAvailable) {
+      if (state != PreloadState::kAvailable) {
         binding_request_->Fail(UnavailableCode(state),
                                "Composition is no longer editable");
         return;
@@ -868,7 +810,7 @@ class CompositionOperation
       if (!IsPending()) return;
       code = UpdateText(*composition, message);
       phase_ = code ? Phase::kFailed : Phase::kCommitted;
-    } else if (!resource_) {
+    } else if (!asset_) {
       // Ownership was rejected before any source JS reference was acquired.
       // Keep the failed request in the FIFO without touching foreign storage.
       std::lock_guard<std::mutex> lock(composition->mutex);
@@ -878,7 +820,7 @@ class CompositionOperation
           "Resource and composition belong to different environments or hosts";
       phase_ = Phase::kFailed;
     } else {
-      std::scoped_lock lock(composition->mutex, resource_->mutex);
+      std::scoped_lock lock(composition->mutex, asset_->mutex_);
       if (!IsPending()) return;
       code = Transfer(*composition, message);
       phase_ = code ? Phase::kFailed : Phase::kCommitted;
@@ -904,7 +846,7 @@ class CompositionOperation
         return CompositionBindingCommitResult{
             {}, "Destroyed", "Composition is unavailable"};
       std::lock_guard<std::mutex> lock(data->mutex);
-      if (data->state != PreloadedResourceState::kAvailable) {
+      if (data->state != PreloadState::kAvailable) {
         return CompositionBindingCommitResult{
             {},
             UnavailableCode(data->state),
@@ -915,7 +857,7 @@ class CompositionOperation
             {}, "PreparationFailed", "Composition has no complete model"};
       }
       result.model = std::move(data->model);
-      data->state = PreloadedResourceState::kConsumed;
+      data->state = PreloadState::kConsumed;
       // Complete on JS discards the remaining bookkeeping after the atomic
       // handoff and ends this Composition's memory accounting.
       return result;
@@ -1022,11 +964,12 @@ class CompositionOperation
   }
 
   std::weak_ptr<Composition::Data> composition_;
-  // Null for preparation, string updates or an injection Env/host mismatch.
-  // Such an entry must not extend the source resource's lifetime or access its
-  // Env on completion.
-  std::shared_ptr<PreloadedResource::Storage> resource_;
-  ResourceType type_;
+  std::weak_ptr<PreloadHost> host_;
+  NapiTaskRunner runner_;
+  // Null for preparation, binding, text edits or an injection Env/host
+  // mismatch. Such an entry must not extend the source resource's lifetime or
+  // access its Env on completion.
+  std::shared_ptr<PreloadedAsset> asset_;
   std::string id_;
   // Empty text is meaningful and must remain distinct from an operation
   // without a string.
@@ -1034,8 +977,6 @@ class CompositionOperation
   std::unique_ptr<NapiOnResourceUpdateCallback> callback_;
   std::unique_ptr<NapiOnAssetsPreparedCallback> preparation_callback_;
   bool retry_failed_ = false;
-  NapiTaskRunner runner_;
-  std::weak_ptr<PreloadHost> host_;
   std::weak_ptr<AnimaXPlayer> player_;
   std::shared_ptr<CompositionBindingRequest> binding_request_;
   AssetPreparationSnapshot binding_snapshot_;
@@ -1045,22 +986,12 @@ class CompositionOperation
   bool disposed_ = false;
 };
 
-PreloadedResource::PreloadedResource(std::shared_ptr<Storage> storage)
-    : storage_(std::move(storage)) {}
-
-int64_t PreloadedResource::GetMemoryUsage() const {
-  std::lock_guard<std::mutex> lock(storage_->mutex);
-  return storage_->memory_usage;
-}
-
 std::shared_ptr<PreloadHost> PreloadedResource::GetHost() const {
-  std::lock_guard<std::mutex> lock(storage_->mutex);
-  return storage_->host.lock();
+  return host_.lock();
 }
 
 void PreloadedResource::SetHost(const std::shared_ptr<PreloadHost>& host) {
-  std::lock_guard<std::mutex> lock(storage_->mutex);
-  storage_->host = host;
+  host_ = host;
 }
 
 void PreloadedResource::SyncExternalMemory() {
@@ -1069,59 +1000,50 @@ void PreloadedResource::SyncExternalMemory() {
 
 void PreloadedResource::OnWrapped() { SyncExternalMemory(); }
 
-void PreloadedResource::Dispose() {
-  {
-    std::lock_guard<std::mutex> lock(storage_->mutex);
-    if (storage_->state == PreloadedResourceState::kDisposed) return;
-    storage_->Release();
-    storage_->state = PreloadedResourceState::kDisposed;
-    storage_->memory_usage = 0;
-  }
-  SyncExternalMemory();
-}
-
 Composition::Composition(std::shared_ptr<CompositionModel> model,
                          CompositionLoadInfo load_info)
-    : PreloadedResource(std::make_shared<Data>()) {
+    : data_(std::make_shared<Data>()) {
   ANIMAX_CHECK(model && model.use_count() == 1);
-  auto data = std::static_pointer_cast<Data>(storage_);
-  data->model = std::move(model);
-  data->load_info = std::move(load_info);
+  data_->model = std::move(model);
+  data_->load_info = std::move(load_info);
 }
 
 Composition::Composition(std::shared_ptr<const AlphaPlayerConfig> config,
                          CompositionLoadInfo load_info)
-    : PreloadedResource(std::make_shared<Data>()) {
+    : data_(std::make_shared<Data>()) {
   DCHECK(config);
-  auto data = std::static_pointer_cast<Data>(storage_);
-  data->config = std::move(config);
-  data->load_info = std::move(load_info);
+  data_->config = std::move(config);
+  data_->load_info = std::move(load_info);
 }
 
 Composition::~Composition() = default;
 
+int64_t Composition::GetMemoryUsage() const {
+  std::lock_guard<std::mutex> lock(data_->mutex);
+  return data_->memory_usage;
+}
+
 void Composition::Dispose() {
-  auto data = std::static_pointer_cast<Data>(storage_);
   // Destroyed after unlocking: a model can own many decoded payloads.
   std::shared_ptr<CompositionModel> model;
   std::shared_ptr<CompositionOperation> head;
   std::vector<std::shared_ptr<CompositionOperation>> bindings;
   {
-    std::lock_guard<std::mutex> lock(data->mutex);
-    if (data->state != PreloadedResourceState::kDisposed) {
-      model = std::move(data->model);
-      data->Release();
-      data->state = PreloadedResourceState::kDisposed;
-      data->memory_usage = 0;
+    std::lock_guard<std::mutex> lock(data_->mutex);
+    if (data_->state != PreloadState::kDisposed) {
+      model = std::move(data_->model);
+      data_->Release();
+      data_->state = PreloadState::kDisposed;
+      data_->memory_usage = 0;
     }
     // Dispose may have waited for an in-progress transfer to release its lock.
     // It does not wait for queued Resource tasks to run. Already committed
     // updates keep their success; uncommitted ones fail. Only the queue head
     // reports now, so no failure overtakes an earlier result.
-    for (const auto& update : data->updates) {
+    for (const auto& update : data_->updates) {
       if (update->IsBinding()) {
         bindings.push_back(update);
-      } else if (update->MarkDisposed() && update == data->updates.front()) {
+      } else if (update->MarkDisposed() && update == data_->updates.front()) {
         head = update;
       }
     }
@@ -1135,35 +1057,32 @@ void Composition::Dispose() {
 }
 
 void Composition::EnqueueUpdate(
-    std::string resource_id, PreloadedResource* resource, ResourceType type,
+    std::string resource_id, PreloadedAssetResource* resource,
     std::unique_ptr<NapiOnResourceUpdateCallback> callback) {
   auto env = NapiEnv();
-  auto data = std::static_pointer_cast<Data>(storage_);
   // Different page Envs can share a JS context. Inspect ownership before
-  // ObtainStrongRef: foreign JS references must never enter this Env's storage.
-  // NapiEnv() only reads the wrapper's stored Env pointer; it does not call
-  // NAPI.
+  // ObtainStrongRef: foreign JS references must never enter this Env's
+  // storage. NapiEnv() only reads the wrapper's stored Env pointer; it does
+  // not call NAPI.
   const bool same_owner =
       resource->NapiEnv() == env && resource->GetHost() == GetHost();
   auto update = std::make_shared<CompositionOperation>(
-      data, same_owner ? resource->storage_ : nullptr, type,
-      std::move(resource_id), std::move(callback), env);
+      *this, std::move(resource_id), same_owner ? resource->asset_ : nullptr,
+      std::move(callback));
   EnqueueOperation(std::move(update), same_owner ? resource : nullptr);
 }
 
 void Composition::PreloadAssets(
     bool retry_failed, std::unique_ptr<NapiOnAssetsPreparedCallback> callback) {
-  EnqueueOperation(std::make_shared<CompositionOperation>(
-      std::static_pointer_cast<Data>(storage_), retry_failed,
-      std::move(callback), NapiEnv()));
+  EnqueueOperation(std::make_shared<CompositionOperation>(*this, retry_failed,
+                                                          std::move(callback)));
 }
 
 void Composition::Bind(std::shared_ptr<AnimaXPlayer> player, uint64_t token,
                        uint64_t request_id,
                        std::unique_ptr<NapiOnAssetsPreparedCallback> callback) {
-  auto operation = std::make_shared<CompositionOperation>(
-      std::static_pointer_cast<Data>(storage_), player, std::move(callback),
-      NapiEnv());
+  auto operation = std::make_shared<CompositionOperation>(*this, player,
+                                                          std::move(callback));
   // A borrowed call must not register with the Player, where it would
   // supersede the page's own pending request.
   if (!operation->CalledFrom(NapiEnv())) {
@@ -1171,7 +1090,7 @@ void Composition::Bind(std::shared_ptr<AnimaXPlayer> player, uint64_t token,
     return;
   }
   // Registration immediately supersedes an older pending Player request;
-  // waiting for this Composition's FIFO must not reverse JS call order.
+  // waiting for this Composition's queue must not reverse JS call order.
   operation->BeginBinding(token, request_id);
   EnqueueOperation(std::move(operation));
 }
@@ -1183,7 +1102,6 @@ void Composition::EnqueueOperation(std::shared_ptr<CompositionOperation> update,
     update->RejectForeignCall();
     return;
   }
-  auto data = std::static_pointer_cast<Data>(storage_);
   auto* refs = env.GetInstanceData<UpdateReferences>(kUpdateReferences);
   if (!refs) {
     refs = new UpdateReferences();
@@ -1196,11 +1114,11 @@ void Composition::EnqueueOperation(std::shared_ptr<CompositionOperation> update,
           resource ? resource->ObtainStrongRef() : binding::ObjectRef{}});
   bool start = false;
   {
-    std::lock_guard<std::mutex> lock(data->mutex);
+    std::lock_guard<std::mutex> lock(data_->mutex);
     // A call on an unavailable handle also waits its turn, so its failure
     // cannot overtake an earlier result. Run reports the state.
-    start = data->updates.empty();
-    data->updates.push_back(update);
+    start = data_->updates.empty();
+    data_->updates.push_back(update);
   }
   if (start) update->Start();
 }
@@ -1208,62 +1126,48 @@ void Composition::EnqueueOperation(std::shared_ptr<CompositionOperation> update,
 void Composition::UpdateImage(
     std::string resource_id, PreloadedImage* image,
     std::unique_ptr<NapiOnResourceUpdateCallback> callback) {
-  EnqueueUpdate(std::move(resource_id), image, ResourceType::kImage,
-                std::move(callback));
+  EnqueueUpdate(std::move(resource_id), image, std::move(callback));
 }
 
 void Composition::UpdateAudio(
     std::string resource_id, PreloadedAudio* audio,
     std::unique_ptr<NapiOnResourceUpdateCallback> callback) {
-  EnqueueUpdate(std::move(resource_id), audio, ResourceType::kAudio,
-                std::move(callback));
+  EnqueueUpdate(std::move(resource_id), audio, std::move(callback));
 }
 
 void Composition::UpdateVideo(
     std::string resource_id, PreloadedAlphaVideo* video,
     std::unique_ptr<NapiOnResourceUpdateCallback> callback) {
-  EnqueueUpdate(std::move(resource_id), video, ResourceType::kVideo,
-                std::move(callback));
+  EnqueueUpdate(std::move(resource_id), video, std::move(callback));
 }
 
 void Composition::UpdateText(
     std::string layer_name, std::string text,
     std::unique_ptr<NapiOnResourceUpdateCallback> callback) {
   EnqueueOperation(std::make_shared<CompositionOperation>(
-      std::static_pointer_cast<Data>(storage_), std::move(layer_name),
-      std::move(text), std::move(callback), NapiEnv()));
+      *this, std::move(layer_name), std::move(text), std::move(callback)));
 }
 
 void Composition::UpdateFont(
     std::string font_name, PreloadedFont* font,
     std::unique_ptr<NapiOnResourceUpdateCallback> callback) {
-  EnqueueUpdate(std::move(font_name), font, ResourceType::kFont,
-                std::move(callback));
+  EnqueueUpdate(std::move(font_name), font, std::move(callback));
 }
 
-PreloadedImage::PreloadedImage(std::unique_ptr<Bitmap> bitmap,
-                               ResourceRequest request, int64_t payload_bytes)
-    : PreloadedResource(std::make_shared<Data>(
-          std::move(bitmap), std::move(request), payload_bytes)) {}
-PreloadedImage::~PreloadedImage() = default;
+PreloadedAssetResource::PreloadedAssetResource(
+    std::shared_ptr<PreloadedAsset> asset)
+    : asset_(std::move(asset)) {}
 
-PreloadedAudio::PreloadedAudio(std::shared_ptr<AudioAsset> asset,
-                               int64_t payload_bytes)
-    : PreloadedResource(
-          std::make_shared<Data>(std::move(asset), payload_bytes)) {}
-PreloadedAudio::~PreloadedAudio() = default;
+PreloadedAssetResource::~PreloadedAssetResource() = default;
 
-PreloadedFont::PreloadedFont(std::unique_ptr<RawData> data, std::string uri,
-                             int64_t payload_bytes)
-    : PreloadedResource(std::make_shared<Data>(std::move(data), std::move(uri),
-                                               payload_bytes)) {}
-PreloadedFont::~PreloadedFont() = default;
+int64_t PreloadedAssetResource::GetMemoryUsage() const {
+  return asset_->MemoryUsage();
+}
 
-PreloadedAlphaVideo::PreloadedAlphaVideo(std::shared_ptr<VideoAsset> asset,
-                                         int64_t payload_bytes)
-    : PreloadedResource(
-          std::make_shared<Data>(std::move(asset), payload_bytes)) {}
-PreloadedAlphaVideo::~PreloadedAlphaVideo() = default;
+void PreloadedAssetResource::Dispose() {
+  asset_->Dispose();
+  SyncExternalMemory();
+}
 
 void InstallPreloadBindings(Napi::Env env, Napi::Object& module) {
   NapiComposition::Install(env, module);
