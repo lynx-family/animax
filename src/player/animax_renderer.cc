@@ -18,6 +18,7 @@
 #include "src/base/monitor/animax_metric_names.h"
 #include "src/base/monitor/animax_metrics_manager.h"
 #include "src/base/monitor/trace_event.h"
+#include "src/base/thread/gpu_thread_pool.h"
 #include "src/base/thread/task_runner.h"
 #include "src/base/thread/thread_assert.h"
 #include "src/base/util/event_warning_checker.h"
@@ -34,6 +35,7 @@
 #include "src/render/matrix.h"
 #include "src/render/real_context.h"
 #include "src/render/surface.h"
+#include "src/render/surface_gl.h"
 #include "src/resource/log_util.h"
 
 namespace lynx {
@@ -114,6 +116,8 @@ AnimaXRenderer::~AnimaXRenderer() {
 
 void AnimaXRenderer::Init(std::shared_ptr<AnimaXPlayerContext> context) {
   DCHECK(context);
+  // Even Vulkan renderers can use EGL for video.
+  gpu_thread_usage_ = GPUThreadPool::AcquireExtraThreadUsage();
   weak_controller_actor_ = context->weak_main_controller;
   disable_render_in_background_ = context->disable_render_in_background;
   weak_context_ = std::move(context);
@@ -898,6 +902,9 @@ void AnimaXRenderer::Destroy() {
   model_ = nullptr;
   has_pending_layer_frame_ = false;
   FinishLayerPropertyAnimation(LayerPropertyAnimationResult::kCancelled);
+  if (GPUThreadPool::ReleaseExtraThreadUsage(gpu_thread_usage_)) {
+    ReleaseIdleGLContext();
+  }
 }
 
 void AnimaXRenderer::MarkDestroyed() { is_destroyed_ = true; }

@@ -5,6 +5,7 @@
 #ifndef ANIMAX_SRC_RENDER_IMAGE_GL_H_
 #define ANIMAX_SRC_RENDER_IMAGE_GL_H_
 
+#include "src/base/thread/gpu_thread_pool.h"
 #include "src/render/image.h"
 
 namespace lynx {
@@ -19,7 +20,11 @@ class ImageGL : public Image {
   explicit ImageGL(std::unique_ptr<Bitmap> bitmap, RealContext *real_context);
   explicit ImageGL(TextureInfo *texture, RealContext *real_context);
 
-  ~ImageGL() override = default;
+  // Drop the texture in the base class before releasing the worker reference.
+  ~ImageGL() override { image_.reset(); }
+
+ private:
+  fml::RefPtr<GPUThreadUsage> gpu_thread_usage_;
 };
 
 }  // namespace animax

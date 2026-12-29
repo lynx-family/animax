@@ -37,12 +37,12 @@ class AnimaXSurfaceHarmonyGL : public AnimaXSurfaceHarmony {
         egl_surface_(std::move(egl_surface)),
         draw_surface_(std::move(draw_surface)),
         surface_gate_(std::move(surface_gate)) {
-    DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    DCHECK(IsEGLContextCurrent());
   }
 
   ~AnimaXSurfaceHarmonyGL() override {
     ThreadAssert::Assert(ThreadAssert::Type::kGPU);
-    DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    DCHECK(IsEGLContextCurrent());
     egl_surface_.Destroy();
     if (window_) {
       OH_NativeWindow_DestroyNativeWindow(window_);
