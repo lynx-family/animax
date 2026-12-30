@@ -42,6 +42,16 @@ bool RegisterJNIForAnimaXPlayer(JNIEnv* env) {
 }  // namespace jni
 }  // namespace animax
 namespace {
+struct AndroidPlayerHandle {
+  std::shared_ptr<lynx::animax::AnimaXPlayer> player;
+  const std::shared_ptr<lynx::animax::AndroidSurfaceFactory> surfaces =
+      std::make_shared<lynx::animax::AndroidSurfaceFactory>();
+};
+
+AndroidPlayerHandle* PlayerHandle(jlong player) {
+  return reinterpret_cast<AndroidPlayerHandle*>(player);
+}
+
 static void ConvertEventParamMapToJavaOnlyMap(
     const lynx::animax::EventParamMap& params,
     lynx::animax::android::JavaOnlyMap& jni_map) {
@@ -116,35 +126,19 @@ static jlong Create(JNIEnv* env, jobject jcaller, jlong loader, jobject context,
                                jni_map.jni_object());
   });
 
-  auto player_ptr = new std::shared_ptr<AnimaXPlayer>(builder.Build());
+  auto player_ptr = new AndroidPlayerHandle{builder.Build()};
   return reinterpret_cast<jlong>(player_ptr);
+}
+
+static jlong GetPreloadPlayerPtr(JNIEnv*, jclass, jlong player) {
+  return player ? reinterpret_cast<jlong>(&PlayerHandle(player)->player) : 0;
 }
 
 namespace {
 
 std::shared_ptr<lynx::animax::AnimaXPlayer> GetAnimaXPlayerSharedPtr(
     jlong player) {
-  auto* player_ptr_ptr =
-      reinterpret_cast<std::shared_ptr<lynx::animax::AnimaXPlayer>*>(player);
-  if (!player_ptr_ptr) {
-    return nullptr;
-  }
-  return std::atomic_load(player_ptr_ptr);
-}
-
-std::unique_ptr<lynx::animax::AnimaXSurface> ResizeAnimaXSurface(
-    std::unique_ptr<lynx::animax::AnimaXSurface> old_surface,
-    lynx::animax::AnimaXSurfaceDrawableAndroid surface_drawable) {
-  const auto desc =
-      lynx::animax::AnimaXSurfaceAndroid::SurfaceDrawableDescription{
-          .width = surface_drawable.GetWidth(),
-          .height = surface_drawable.GetHeight(),
-          .enable_anti_aliasing =
-              static_cast<bool>(surface_drawable.IsAntiAliasingEnabled()),
-      };
-  auto new_surface = lynx::animax::AnimaXSurfaceAndroid::Reconfigure(
-      std::move(old_surface), desc);
-  return new_surface;
+  return player ? std::atomic_load(&PlayerHandle(player)->player) : nullptr;
 }
 
 std::optional<lynx::animax::AnimaXSurfaceDrawableAndroid> ObtainSurfaceDrawable(
@@ -175,7 +169,8 @@ static void CreateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
   }
 
   player_ptr->CreateSurface(
-      [weak_java_surface_drawable =
+      [surfaces = PlayerHandle(player)->surfaces,
+       weak_java_surface_drawable =
            lynx::base::android::ScopedWeakGlobalJavaRef<jobject>{
                env, java_surface_drawable},
        weak_player = player_ptr->weak_from_this(),
@@ -194,13 +189,14 @@ static void CreateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
         auto surface_drawable = std::move(surface_drawable_opt.value());
         player->MarkPlatformSurfaceAsInvalid(
             surface_drawable.IsPlatformSurfaceInitiallyInvalid());
-        return lynx::animax::AnimaXSurfaceAndroid::Make(
-            std::move(surface_drawable), skip_redundant_make_current);
+        return surfaces->Make(std::move(surface_drawable),
+                              skip_redundant_make_current);
       });
 }
 
 static void UpdateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
-                                jobject java_surface_drawable) {
+                                jobject java_surface_drawable,
+                                jboolean skip_redundant_make_current) {
   ANIMAX_LOGI("UpdateAnimaXSurface");
   auto player_ptr = GetAnimaXPlayerSharedPtr(player);
   if (!player_ptr) {
@@ -208,10 +204,13 @@ static void UpdateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
   }
 
   player_ptr->UpdateSurface(
-      [weak_java_surface_drawable =
+      [surfaces = PlayerHandle(player)->surfaces,
+       weak_java_surface_drawable =
            lynx::base::android::ScopedWeakGlobalJavaRef<jobject>{
                env, java_surface_drawable},
-       weak_player = player_ptr->weak_from_this()](
+       weak_player = player_ptr->weak_from_this(),
+       skip_redundant_make_current =
+           static_cast<bool>(skip_redundant_make_current)](
           std::unique_ptr<lynx::animax::AnimaXSurface> old_surface)
           -> std::unique_ptr<lynx::animax::AnimaXSurface> {
         auto player = weak_player.lock();
@@ -225,8 +224,9 @@ static void UpdateAnimaXSurface(JNIEnv* env, jobject jcaller, jlong player,
         }
         auto surface_drawable = std::move(surface_drawable_opt.value());
         player->MarkPlatformSurfaceAsInvalid(false);
-        return ResizeAnimaXSurface(std::move(old_surface),
-                                   std::move(surface_drawable));
+        return surfaces->Make(std::move(surface_drawable),
+                              skip_redundant_make_current,
+                              std::move(old_surface));
       });
 }
 
@@ -555,23 +555,22 @@ static void PlaySegment(JNIEnv* env, jobject jcaller, jlong player,
 }
 
 static void Destroy(JNIEnv* env, jclass jcaller, jlong player) {
-  auto* player_ptr =
-      reinterpret_cast<std::shared_ptr<lynx::animax::AnimaXPlayer>*>(player);
-  if (!player_ptr) {
+  auto* handle = PlayerHandle(player);
+  if (!handle) {
     return;
   }
 
   auto player_shared_ptr = std::atomic_exchange(
-      player_ptr, std::shared_ptr<lynx::animax::AnimaXPlayer>{nullptr});
+      &handle->player, std::shared_ptr<lynx::animax::AnimaXPlayer>{nullptr});
   if (player_shared_ptr) {
     player_shared_ptr->Destroy();
+    player_shared_ptr->RunAfterPendingRenderTasks(
+        [surfaces = handle->surfaces] { surfaces->ReleaseVulkanTexture(); });
   }
 }
 
 static void DeletePtr(JNIEnv* env, jclass jcaller, jlong player) {
-  auto* player_ptr =
-      reinterpret_cast<std::shared_ptr<lynx::animax::AnimaXPlayer>*>(player);
-  delete player_ptr;
+  delete PlayerHandle(player);
 }
 
 static void Reload(JNIEnv* env, jobject jcaller, jlong player) {

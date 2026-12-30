@@ -121,8 +121,8 @@ public class DeviceUtil {
    * value no matter when the remote setting flips. Only a Lynx player syncs the switch and
    * device blocklist for the next launch. Native players read the snapshot even when the
    * Lynx service is already registered. A true return is gated by the API level and only
-   * means "try": the real capability check is performed by
-   * skity in the native layer with automatic fallback to OpenGL.
+   * means "try": native falls back to OpenGL if Skity cannot create the Vulkan context.
+   * Once the context exists, window or swapchain failures are retried on Vulkan.
    * Note: the result is only meaningful when software rendering is not engaged
    * (useSoftwareRender == false).
    */

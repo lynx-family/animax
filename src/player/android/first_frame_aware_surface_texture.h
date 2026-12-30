@@ -30,6 +30,7 @@ class SurfaceTextureAndroid {
 
 class FirstFrameAwareSurfaceTextureAndroid : public SurfaceTextureAndroid {
  public:
+  static void ReleaseJavaTexture(JNIEnv *env, jobject texture);
   void Release() override;
 
   FirstFrameAwareSurfaceTextureAndroid(JNIEnv *env, jobject surface_texture);

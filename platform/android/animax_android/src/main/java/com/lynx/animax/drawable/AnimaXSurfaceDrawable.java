@@ -40,6 +40,8 @@ public class AnimaXSurfaceDrawable {
   // Backend actually engaged by native. Volatile: written on the GPU thread (during surface
   // creation) and read on the UI thread. UNKNOWN until native reports back.
   private volatile Backend mActualBackend = Backend.UNKNOWN;
+  private boolean mWindowReady;
+  private int mOutstandingWindowRequests;
 
   private AnimaXSurfaceDrawable(@Nullable Surface surface, @Nullable SurfaceTexture texture,
       @Nullable BitmapBufferGroup buffer, int width, int height) {
@@ -209,13 +211,33 @@ public class AnimaXSurfaceDrawable {
   }
 
   /**
-   * Called from native to report the rendering backend actually selected. This may differ
-   * from the Vulkan intent: skity can reject Vulkan (unsupported version/capabilities) and
-   * fall back to GLES.
+   * Reports the selected backend and whether its window is usable. Vulkan can be selected
+   * even if swapchain creation failed.
    */
   @CalledByNative
-  private void setActualBackend(int backend) {
+  private synchronized void setSurfaceCreationResult(int backend, boolean ready) {
     mActualBackend = Backend.fromNative(backend);
+    // Only the last result is actionable, once all queued GPU requests have completed.
+    if (mOutstandingWindowRequests > 0) {
+      mOutstandingWindowRequests--;
+    }
+    mWindowReady = ready;
+  }
+
+  public synchronized boolean beginWindowRequest(Backend intent) {
+    if (intent == Backend.VULKAN && mActualBackend == Backend.GL
+        && (mSurface == null || !mSurface.isValid())) {
+      return false;
+    }
+    setRenderIntent(intent);
+    mOutstandingWindowRequests++;
+    return true;
+  }
+
+  // A pending submission already includes its native retry.
+  public synchronized boolean shouldRetryOnAvailable() {
+    return mOutstandingWindowRequests == 0 && !mWindowReady && mRenderIntent == Backend.VULKAN
+        && mActualBackend != Backend.GL && mSurface != null && mSurface.isValid();
   }
 
   public Backend getActualBackend() {

@@ -91,11 +91,13 @@ bool AnimaXSurfaceDrawableAndroid::IsAutoDestroyEGLContextEnabled() const {
   return Java_AnimaXSurfaceDrawable_isAutoDestroyEGLContextEnabled(
       env, java_surface_.Get());
 }
-void AnimaXSurfaceDrawableAndroid::SetActualBackend(
-    AnimaXBackend backend) const {
+void AnimaXSurfaceDrawableAndroid::SetSurfaceCreationResult(
+    const AnimaXSurface* surface, int backend_if_null) const {
   JNIEnv* env = base::android::AttachCurrentThread();
-  Java_AnimaXSurfaceDrawable_setActualBackend(env, java_surface_.Get(),
-                                              static_cast<jint>(backend));
+  Java_AnimaXSurfaceDrawable_setSurfaceCreationResult(
+      env, java_surface_.Get(),
+      surface ? static_cast<jint>(surface->Type()) : backend_if_null,
+      surface && surface->Valid());
 }
 
 }  // namespace animax

@@ -309,7 +309,7 @@ public class AnimaXView
     }
 
     updateSurfaceTexture();
-    onSurfaceChanged(width, height);
+    onSurfaceChanged(width, height, true);
   }
 
   @Override
@@ -322,7 +322,7 @@ public class AnimaXView
       return;
     }
 
-    onSurfaceChanged(width, height);
+    onSurfaceChanged(width, height, false);
   }
 
   private void setNeedAlphaWorkaround(boolean needAlphaWorkaround) {
@@ -350,7 +350,7 @@ public class AnimaXView
     return super.onTouchEvent(event);
   }
 
-  private void onSurfaceChanged(int width, int height) {
+  private void onSurfaceChanged(int width, int height, boolean available) {
     mPlayer.updateVisibilityState(width > 0 && height > 0, VisibilityState.SIZE);
 
     if (width <= 0 || height <= 0) {
@@ -366,6 +366,9 @@ public class AnimaXView
     }
 
     if (mSurfaceDrawable.updateSize(width, height)) {
+      mPlayer.updateAnimaXSurface(mSurfaceDrawable);
+    } else if (available && mSurfaceDrawable.shouldRetryOnAvailable()) {
+      mSurfaceDrawable.setSize(width, height);
       mPlayer.updateAnimaXSurface(mSurfaceDrawable);
     }
   }
