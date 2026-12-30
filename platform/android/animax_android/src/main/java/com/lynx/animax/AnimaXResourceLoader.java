@@ -189,6 +189,9 @@ public class AnimaXResourceLoader {
 
   @CalledByNative
   public static boolean saveByteArrayIntoFile(String dstFilePath, byte[] data) {
+    if (data == null) {
+      return false;
+    }
     InputStream inputStream = new ByteArrayInputStream(data);
     return saveFileFromInputStream(inputStream, dstFilePath);
   }
