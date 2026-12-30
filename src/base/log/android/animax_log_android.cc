@@ -19,6 +19,25 @@ inline std::string CreatePrefixedTag(const char* tag) {
   return std::string(kAnimaXTAG) + tag;
 }
 
+inline int ToAndroidLogPriority(lynx::animax::AnimaXLogLevel level) {
+  switch (level) {
+    case lynx::animax::LOG_VERBOSE:
+      return ANDROID_LOG_VERBOSE;
+    case lynx::animax::LOG_DEBUG:
+      return ANDROID_LOG_DEBUG;
+    case lynx::animax::LOG_INFO:
+      return ANDROID_LOG_INFO;
+    case lynx::animax::LOG_WARNING:
+      return ANDROID_LOG_WARN;
+    case lynx::animax::LOG_ERROR:
+      return ANDROID_LOG_ERROR;
+    case lynx::animax::LOG_FATAL:
+      return ANDROID_LOG_FATAL;
+    default:
+      return ANDROID_LOG_VERBOSE;
+  }
+}
+
 /**
  * Performs the actual log writing operation
  * @param level The severity level of the log message
@@ -32,7 +51,7 @@ inline void WriteLog(lynx::animax::AnimaXLogLevel level, const char* tag,
                      const char* msg) {
   auto* fn = lynx::animax::AnimaXNative::Instance().GetALogFunction();
   if (fn == nullptr) {
-    __android_log_write(ANDROID_LOG_VERBOSE, tag, msg);
+    __android_log_write(ToAndroidLogPriority(level), tag, msg);
   } else {
     fn(level, tag, msg);
   }

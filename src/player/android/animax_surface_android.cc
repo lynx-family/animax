@@ -40,15 +40,22 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
         window_{std::move(window)},
         skip_redundant_make_current_{skip_redundant_make_current} {
     CreateDrawSurface(desc);
-    DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    if (Valid()) {
+      DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    }
   }
 
   ~AnimaXSurfaceAndroidGL() override {
     ThreadAssert::Assert(ThreadAssert::Type::kGPU);
-    DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    if (Valid()) {
+      DCHECK(AnimaXEGLContext::Instance().IsCurrent());
+    }
   }
 
   void Flush() override {
+    if (!draw_surface_) {
+      return;
+    }
     if (skip_redundant_make_current_ ? egl_surface_.EnsureCurrent()
                                      : egl_surface_.MakeCurrent()) {
       ANIMAX_TRACE_EVENT_BEGIN(kFlushFrame);
@@ -60,7 +67,9 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
     }
   }
 
-  animax::Canvas* Canvas() override { return draw_surface_->GetCanvas(); }
+  animax::Canvas* Canvas() override {
+    return draw_surface_ ? draw_surface_->GetCanvas() : nullptr;
+  }
 
   AnimaXBackend Type() const override { return AnimaXBackend::kGL; }
 
@@ -76,13 +85,27 @@ class AnimaXSurfaceAndroidGL : public AnimaXSurfaceAndroid {
     egl_surface_.Destroy();
     DCHECK(!egl_surface_.Valid());
     window_.Resize(Width(), Height());
-    draw_surface_->Destroy();
+    if (draw_surface_) {
+      draw_surface_->Destroy();
+    }
     CreateDrawSurface({Width(), Height(), desc.enable_anti_aliasing});
   }
 
  private:
   void CreateDrawSurface(const SurfaceDrawableDescription& desc) {
+    auto& egl_context = AnimaXEGLContext::Instance();
+    if (!egl_context.Valid() || !egl_context.IsCurrent()) {
+      draw_surface_.reset();
+      ANIMAX_LOGE("EGLContext is not current for GL draw surface");
+      return;
+    }
+
     egl_surface_ = AnimaXEGLSurface{window_, GetEGLConfigRGBA8()};
+    if (!egl_surface_.Valid()) {
+      draw_surface_.reset();
+      ANIMAX_LOGE("Failed to create EGLSurface for GL draw surface");
+      return;
+    }
 
     auto drawable = DrawableGL(egl_surface_.Framebuffer(), desc.width,
                                desc.height, desc.enable_anti_aliasing);
@@ -440,7 +463,7 @@ std::unique_ptr<AnimaXSurface> AnimaXSurfaceAndroid::Make(
   // Report the backend actually selected back to the Java drawable. This may
   // differ from the Vulkan intent above when skity rejects Vulkan and falls
   // back to GLES.
-  if (animax_surface) {
+  if (animax_surface && animax_surface->Valid()) {
     surface_drawable.SetActualBackend(animax_surface->Type());
   }
   return animax_surface;

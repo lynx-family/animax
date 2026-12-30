@@ -200,6 +200,9 @@ std::unique_ptr<lynx::animax::Bitmap> JavaBitmapToBitmap(JNIEnv* env,
 }
 
 bool SaveByteArrayIntoFile(const std::string& dst_file_path, jbyteArray data) {
+  if (data == nullptr) {
+    return false;
+  }
   JNIEnv* env = base::android::AttachCurrentThread();
   auto res = Java_AnimaXResourceLoader_saveByteArrayIntoFile(
       env,

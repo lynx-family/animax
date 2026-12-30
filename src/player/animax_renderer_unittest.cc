@@ -156,6 +156,20 @@ TEST_F(AnimaXRendererTest, CreateSurface_WithNullFactory_HandlesGracefully) {
   EXPECT_EQ(renderer_->GetHeight(), 0.0);
 }
 
+TEST_F(AnimaXRendererTest, CreateSurface_DestroyedDuringFactory_IgnoresResult) {
+  SurfaceCreationFactory factory =
+      lynx::base::MoveOnlyClosure<std::unique_ptr<AnimaXSurface>>(
+          [this]() -> std::unique_ptr<AnimaXSurface> {
+            renderer_->MarkDestroyed();
+            return std::make_unique<MockAnimaXSurface>(800, 600, true);
+          });
+
+  renderer_->CreateSurface(std::move(factory));
+
+  EXPECT_EQ(renderer_->GetWidth(), 0.0);
+  EXPECT_EQ(renderer_->GetHeight(), 0.0);
+}
+
 TEST_F(AnimaXRendererTest, UpdateSurface_WithValidSurface_UpdatesDimensions) {
   SurfaceUpdateFactory factory =
       lynx::base::MoveOnlyClosure<std::unique_ptr<AnimaXSurface>,
@@ -169,6 +183,22 @@ TEST_F(AnimaXRendererTest, UpdateSurface_WithValidSurface_UpdatesDimensions) {
 
   EXPECT_EQ(renderer_->GetWidth(), 1024.0);
   EXPECT_EQ(renderer_->GetHeight(), 768.0);
+}
+
+TEST_F(AnimaXRendererTest, UpdateSurface_DestroyedDuringFactory_IgnoresResult) {
+  SurfaceUpdateFactory factory =
+      lynx::base::MoveOnlyClosure<std::unique_ptr<AnimaXSurface>,
+                                  std::unique_ptr<AnimaXSurface>>(
+          [this](std::unique_ptr<AnimaXSurface> old_surface)
+              -> std::unique_ptr<AnimaXSurface> {
+            renderer_->MarkDestroyed();
+            return std::make_unique<MockAnimaXSurface>(1024, 768, true);
+          });
+
+  renderer_->UpdateSurface(std::move(factory));
+
+  EXPECT_EQ(renderer_->GetWidth(), 0.0);
+  EXPECT_EQ(renderer_->GetHeight(), 0.0);
 }
 
 TEST_F(AnimaXRendererTest, UpdateSurface_WithNullFactory_HandlesGracefully) {

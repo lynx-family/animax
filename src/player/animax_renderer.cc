@@ -121,6 +121,9 @@ void AnimaXRenderer::Init(std::shared_ptr<AnimaXPlayerContext> context) {
 
 void AnimaXRenderer::UpdateSurfaceInternal(
     std::unique_ptr<AnimaXSurface> surface) {
+  if (is_destroyed_) {
+    return;
+  }
   auto controller_actor = weak_controller_actor_.lock();
   if (!surface || !surface->Valid()) {
     if (controller_actor) {
