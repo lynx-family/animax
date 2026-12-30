@@ -14,6 +14,7 @@
 #include "skity/graphic/bitmap.hpp"
 #include "skity/render/canvas.hpp"
 #include "src/animation/interpolator/interpolator.h"
+#include "src/layer/alpha_video_layer.h"
 #include "src/layer/camera_layer.h"
 #include "src/layer/composition_layer.h"
 #include "src/layer/text_helper.h"
@@ -355,6 +356,44 @@ TEST(BaseLayerTest, LayerOverridesValidateTargetsAndReadWithoutCreating) {
   EXPECT_FALSE(layer.HasYRotation());
   layer.RestoreLayerAnimationValue(Type::kTransformRotationY, std::nullopt);
   EXPECT_FALSE(layer.HasYRotation());
+}
+
+TEST(BaseLayerTest, ScreenPrecompIncludesProjectedVideoHaloOnlyWhenDrawing) {
+  constexpr char json[] = R"({
+    "v":"5.7.4","fr":30,"ip":0,"op":60,"w":64,"h":64,
+    "videos":[{"id":"a","p":"a.mp4","w":16,"h":16,
+               "playback":"independent","blurSpace":"composition"}],
+    "assets":[{"id":"group","layers":[
+      {"ind":1,"ty":1009,"nm":"video","refId":"a","ip":0,"op":60,"bm":0,
+       "ks":{"p":{"k":[66,8,0]}},"ef":[{"ty":29,"ef":[{"ty":0,"v":{"k":8}}]}]}
+    ]}],
+    "layers":[{"ind":2,"ty":0,"nm":"card","refId":"group","bm":2,
+               "w":96,"h":64,"ip":0,"op":60,"ks":{}}]
+  })";
+  auto model = CompositionParser::Parse(json, sizeof(json) - 1, 1.f, true);
+  ASSERT_TRUE(model);
+  auto root_model = LayerParser::Parse(*model);
+  CompositionLayer root(*root_model, *model);
+  root.SetLayerModels(model->GetLayers());
+  root.Init();
+  root.SetProgress(0.f);
+  auto* card = root.FindByName("card");
+  ASSERT_TRUE(card);
+  Matrix matrix;
+  RectF layout, draw;
+  card->GetBounds(layout, matrix, false);
+  card->GetDrawBounds(draw, matrix, false, 1.f);
+  EXPECT_FLOAT_EQ(66.f, layout.GetLeft());
+  EXPECT_FLOAT_EQ(61.f, draw.GetLeft());
+  EXPECT_FALSE(layout.Intersect(0, 0, 64, 64));
+  EXPECT_TRUE(draw.Intersect(0, 0, 64, 64));
+  auto* video = static_cast<AlphaVideoLayer*>(root.FindByName("video"));
+  ASSERT_TRUE(video);
+  skity::Bitmap bitmap(64, 64);
+  auto surface = skity::Canvas::MakeSoftwareCanvas(&bitmap);
+  Canvas canvas(surface.get(), 64, 64, nullptr);
+  root.Draw(canvas, matrix, 255);
+  EXPECT_TRUE(video->VisitedInFrame());
 }
 
 TEST(BaseLayerTest, RootHitTestFollowsProjectedCard) {

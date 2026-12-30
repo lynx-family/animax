@@ -14,14 +14,18 @@ namespace animax {
 
 class TextureInfoMTL : public TextureInfo {
  public:
-  TextureInfoMTL(id<MTLTexture> texture, uint32_t width, uint32_t height)
+  TextureInfoMTL(id<MTLTexture> texture, uint32_t width, uint32_t height,
+                 id texture_owner = nil)
       : TextureInfo(ContextBackend::kMetal, width, height),
-        mtl_texture_(texture) {}
+        mtl_texture_(texture),
+        texture_owner_(texture_owner) {}
 
   id<MTLTexture> GetMTLTexture() const { return mtl_texture_; }
+  id GetTextureOwner() const { return texture_owner_; }
 
  private:
   id<MTLTexture> mtl_texture_;
+  id texture_owner_;
 };
 
 }  // namespace animax

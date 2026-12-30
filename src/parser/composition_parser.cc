@@ -290,6 +290,9 @@ void CompositionParser::ParseVideos(rapidjson::Value& value,
     a_frame.fill(0);
     std::string image_file_name;
     std::string relative_folder;
+    bool independent_playback = false;
+    bool composition_space_blur = false;
+    std::string poster_id;
 
     const auto& object = it->GetObject();
     for (auto object_it = object.MemberBegin(); object_it != object.MemberEnd();
@@ -317,6 +320,17 @@ void CompositionParser::ParseVideos(rapidjson::Value& value,
         image_file_name = object_it->value.GetString();
       } else if (strcmp(object_key, "u") == 0) {
         relative_folder = object_it->value.GetString();
+      } else if (strcmp(object_key, "playback") == 0 &&
+                 object_it->value.IsString()) {
+        independent_playback =
+            strcmp(object_it->value.GetString(), "independent") == 0;
+      } else if (strcmp(object_key, "blurSpace") == 0 &&
+                 object_it->value.IsString()) {
+        composition_space_blur =
+            strcmp(object_it->value.GetString(), "composition") == 0;
+      } else if (strcmp(object_key, "posterId") == 0 &&
+                 object_it->value.IsString()) {
+        poster_id = object_it->value.GetString();
       }
     }
     auto model = VideoAssetModel{
@@ -325,6 +339,10 @@ void CompositionParser::ParseVideos(rapidjson::Value& value,
         .id = id,
         .dir_name = relative_folder,
         .file_name = image_file_name,
+        .independent_playback = independent_playback,
+        .composition_space_blur =
+            independent_playback && composition_space_blur,
+        .poster_id = std::move(poster_id),
     };
     videos[id] = VideoAsset::Make(std::move(model));
   }

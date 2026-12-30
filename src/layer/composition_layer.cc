@@ -7,6 +7,7 @@
 #include <optional>
 #include <unordered_map>
 
+#include "src/layer/alpha_video_layer.h"
 #include "src/layer/layer_factory.h"
 #include "src/layer/text_layer.h"
 
@@ -89,6 +90,27 @@ void CompositionLayer::Init() {
   if (time_remapping_animation_) {
     time_remapping_animation_->AddUpdateListener(this);
   }
+}
+
+void CompositionLayer::BindIndependentVideos(
+    std::unordered_map<std::string, AlphaVideoLayer*>& videos) {
+  auto bind = [&videos](const auto& layers) {
+    for (const auto& layer : layers) {
+      auto& model = layer->GetLayerModel();
+      if (model.GetLayerType() == LayerType::kPreComp) {
+        static_cast<CompositionLayer*>(layer.get())
+            ->BindIndependentVideos(videos);
+      } else if (model.GetLayerType() == LayerType::kAlphaVideo) {
+        auto* video = static_cast<AlphaVideoLayer*>(layer.get());
+        if (video->IsIndependentVideo()) {
+          auto entry = videos.emplace(model.GetRefId(), video);
+          video->SetPlaybackSource(entry.first->second);
+        }
+      }
+    }
+  };
+  bind(layers_);
+  bind(matte_target_layers_);
 }
 
 inline std::unique_ptr<Matrix> CompositionLayer::GetCameraMatrix(
@@ -198,10 +220,16 @@ void CompositionLayer::SetProgress(float progress) {
 
 void CompositionLayer::GetBounds(RectF& out_bounds, Matrix& parent_matrix,
                                  bool apply_parent) {
+  GetDrawBounds(out_bounds, parent_matrix, apply_parent, 0.f);
+}
+
+void CompositionLayer::GetDrawBounds(RectF& out_bounds, Matrix& parent_matrix,
+                                     bool apply_parent,
+                                     float composition_scale) {
   BaseLayer::GetBounds(out_bounds, parent_matrix, apply_parent);
   for (auto it = layers_.rbegin(); it != layers_.rend(); it++) {
     rect_.Set(0, 0, 0, 0);
-    (*it)->GetBounds(rect_, *bounds_matrix_, true);
+    (*it)->GetDrawBounds(rect_, *bounds_matrix_, true, composition_scale);
     out_bounds.Union(rect_);
   }
 }

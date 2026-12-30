@@ -133,7 +133,7 @@ void BaseLayer::Draw(Canvas& canvas, Matrix& parent_matrix,
     return;
   }
 
-  GetBounds(rect_, *matrix_, false);
+  GetDrawBounds(rect_, *matrix_, false, canvas.GetCompositionScale());
 
   IntersectBoundsWithMatte(rect_, parent_matrix);
 

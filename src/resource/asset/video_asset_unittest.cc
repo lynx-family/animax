@@ -174,6 +174,25 @@ TEST(VideoAssetTest, BuildsSilentAlphaPlayerTimelineFromPreparedVideo) {
                          config, video, slot, nullptr, 1.f, false));
 }
 
+TEST(VideoAssetTest, PreloadAndReplacementKeepSlotPlaybackSettings) {
+  VideoAssetModel slot{kRgbFrame, kAFrame, kId, kDirName, kFileName};
+  slot.independent_playback = true;
+  slot.composition_space_blur = true;
+  slot.poster_id = "cover";
+  for (const char* file : {"initial.mp4", "replacement.mp4"}) {
+    auto asset = MockVideoAsset::Make({});
+    asset->SetPreparedMetadata(1920, 1080, 24.f, 48);
+    VideoAssetModel incoming{kRgbFrame, kAFrame, kId, kDirName, file};
+    incoming.CopyPlaybackSettingsFrom(slot);
+    ASSERT_EQ(kSuccess, asset->SetPreparedModel(std::move(incoming)).code);
+    slot = asset->Model();
+    EXPECT_EQ(file, slot.file_name);
+    EXPECT_TRUE(slot.independent_playback);
+    EXPECT_TRUE(slot.composition_space_blur);
+    EXPECT_EQ("cover", slot.poster_id);
+  }
+}
+
 TEST(VideoAssetTest, RebindingPreservesPreparedMediaAndExplicitRegions) {
   auto asset = MockVideoAsset::Make({});
   asset->SetPreparedMetadata(65, 48, 24.f, 12);

@@ -29,6 +29,13 @@ class AnimaXPlayer;
 @property(nonatomic, weak, nullable) UIView *lifecycleView;
 @property(nonatomic, assign, readonly) CGFloat scale;
 
+/** Start an independent Alpha Video from frame zero, or hold its current image. */
+- (void)setVideoLayerPlayback:(NSString *)assetId playing:(BOOL)playing;
+/** Reports whether the current composition accepted the request. */
+- (void)setVideoLayerPlayback:(NSString *)assetId
+                      playing:(BOOL)playing
+                   completion:(void (^_Nullable)(BOOL accepted))completion;
+
 - (instancetype)initWithContext:(AnimaXContext *)context;
 - (instancetype)initWithContext:(AnimaXContext *)context scale:(CGFloat)scale;
 

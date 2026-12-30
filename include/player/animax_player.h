@@ -297,6 +297,15 @@ class ANIMAX_EXPORT AnimaXPlayer
    * @param end_frame Frame index to end playback.
    */
   void PlaySegment(double start_frame, double end_frame);
+
+  // Select one independently clocked Alpha Video asset. Playing starts from
+  // frame zero and freezes the previous asset. Pausing holds its last image.
+  // The optional callback reports acceptance for the installed composition,
+  // not presentation or playback completion. Call after ready.
+  // The Lynx UI method is available on Android, iOS and HarmonyOS.
+  // On platforms without a playback entry point, supply a poster or fallback.
+  void SetVideoLayerPlayback(std::string asset_id, bool playing,
+                             std::function<void(bool)> accepted = nullptr);
   /**
    * Get the current width of the animation surface.
    * @return Width in pixels.
@@ -480,7 +489,7 @@ class ANIMAX_EXPORT AnimaXPlayer
 
   void Init(AnimaXPlayerBuilder &builder);
   void LoadCompositionAssets(std::shared_ptr<CompositionModel> composition,
-                             base::MoveOnlyClosure<void> completion);
+                             base::MoveOnlyClosure<void, bool> completion);
   void OnCompositionLoaded(int32_t src_index, CompositionAssetResponse &res,
                            LoaderError &error);
   void UpdateComposition(int32_t src_index,

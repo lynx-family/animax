@@ -334,6 +334,29 @@ static NSDictionary<NSString *, id> *MapToNSDictionary(const lynx::animax::Event
   _player->Pause();
 }
 
+- (void)setVideoLayerPlayback:(NSString *)assetId playing:(BOOL)playing {
+  [self setVideoLayerPlayback:assetId playing:playing completion:nil];
+}
+
+- (void)setVideoLayerPlayback:(NSString *)assetId
+                      playing:(BOOL)playing
+                   completion:(void (^_Nullable)(BOOL))completion {
+  std::function<void(bool)> accepted;
+  if (completion) {
+    accepted = [completion](bool ok) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        completion(ok);
+      });
+    };
+  }
+  const char *identifier = assetId.UTF8String;
+  if (!_player || !identifier || !identifier[0]) {
+    if (accepted) accepted(false);
+    return;
+  }
+  _player->SetVideoLayerPlayback(identifier, playing, std::move(accepted));
+}
+
 - (void)seekTo:(double)frame {
   _player->Seek(frame);
 }

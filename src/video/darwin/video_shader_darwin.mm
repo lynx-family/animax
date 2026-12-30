@@ -189,6 +189,13 @@ void VideoShaderDarwin::Draw(std::unique_ptr<TextureInfo> texture_info,
   [render_encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 
   [render_encoder endEncoding];
+  // Core Video requires its wrapper to stay alive until the GPU finishes sampling.
+  id texture_owner = texture_mtl->GetTextureOwner();
+  if (texture_owner) {
+    [command_buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+      (void)texture_owner;
+    }];
+  }
   [command_buffer commit];
 }
 

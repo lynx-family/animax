@@ -91,6 +91,12 @@ class AnimaXCompositionLoader : public MetricsDataSource {
 
   // Use shared_ptr rather than unique_ptr to use weak_from_this in pipeline.
   std::shared_ptr<CompositionModelPipeline> pipeline_;
+
+  struct PendingAssetLoad {
+    std::shared_ptr<CompositionModel> model;
+    std::vector<AssetLoader::CallbackType> callbacks;
+  };
+  std::weak_ptr<PendingAssetLoad> pending_asset_load_;
 };
 
 }  // namespace animax

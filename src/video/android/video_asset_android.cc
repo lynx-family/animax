@@ -66,7 +66,7 @@ int VideoAssetAndroid::GetPrevKeyFrame(const int32_t frame) const {
 bool VideoAssetAndroid::PrepareFrameData(const std::string& video_path) {
   ANIMAX_TRACE_EVENT_ASSET_ID(kPrepareAlphaVideoFrameData, Model().id);
   JNIEnv* env = lynx::base::android::AttachCurrentThread();
-  is_valid_ = Java_VideoAsset_loadLocal(
+  const bool valid = Java_VideoAsset_loadLocal(
       env, JavaObject(),
       lynx::animax::android::JNIConvertHelper::ConvertToJNIStringUTF(env,
                                                                      video_path)
@@ -76,6 +76,7 @@ bool VideoAssetAndroid::PrepareFrameData(const std::string& video_path) {
   video_width_ = Java_VideoAsset_getWidth(env, JavaObject());
   video_height_ = Java_VideoAsset_getHeight(env, JavaObject());
   frame_rate_ = Java_VideoAsset_getFrameRate(env, JavaObject());
+  is_valid_.store(valid);
 
   ANIMAX_LOGI("PrepareFrameData finish, is_valid: "
               << std::to_string(IsValid()) << ", frame_count: " << frame_count_

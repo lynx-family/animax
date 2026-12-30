@@ -70,6 +70,10 @@ class Canvas {
 
   std::unique_ptr<Matrix> GetMatrix() const;
 
+  // Composition units to surface pixels, before camera and layer transforms.
+  void SetCompositionScale(float scale) { composition_scale_ = scale; }
+  float GetCompositionScale() const { return composition_scale_; }
+
   RealContext* GetRealContext() const;
   UploadedImages* GetUploadedImages() const { return uploaded_images_; }
 
@@ -83,6 +87,7 @@ class Canvas {
  private:
   skity::Canvas* canvas_;
   int32_t width_ = 0, height_ = 0;
+  float composition_scale_ = 1.f;
   std::unique_ptr<RealContext> real_context_;
   skity::GPUSurface* surface_ = nullptr;
   UploadedImages* uploaded_images_;

@@ -24,6 +24,29 @@ std::shared_ptr<CompositionModel> ParseComposition(const char* json,
   return CompositionParser::Parse(json, std::strlen(json), 1.0f, enable_audio);
 }
 
+TEST(CompositionParserTest, OnlyExplicitVideoAssetsUseIndependentPlayback) {
+  const auto composition = ParseComposition(R"({
+    "v":"5.7.4","fr":30,"ip":0,"op":60,"w":32,"h":32,"layers":[],
+    "videos":[
+      {"id":"legacy","p":"a.mp4","blurSpace":"composition"},
+      {"id":"independent","p":"b.mp4","playback":"independent",
+       "posterId":"cover","blurSpace":"composition"},
+      {"id":"unknown","p":"c.mp4","playback":"other","posterId":2}
+    ]
+  })");
+  ASSERT_NE(nullptr, composition);
+  const auto& videos = composition->GetVideos();
+  ASSERT_EQ(3u, videos.size());
+  EXPECT_FALSE(videos.at("legacy")->Model().independent_playback);
+  EXPECT_TRUE(videos.at("independent")->Model().independent_playback);
+  EXPECT_FALSE(videos.at("legacy")->Model().composition_space_blur);
+  EXPECT_TRUE(videos.at("independent")->Model().composition_space_blur);
+  EXPECT_FALSE(videos.at("unknown")->Model().composition_space_blur);
+  EXPECT_EQ("cover", videos.at("independent")->Model().poster_id);
+  EXPECT_FALSE(videos.at("unknown")->Model().independent_playback);
+  EXPECT_TRUE(videos.at("unknown")->Model().poster_id.empty());
+}
+
 TEST(CompositionParserTest, BindsRootAndPrecompTextGradients) {
   static constexpr const char* kLottie = R"({
     "meta":{"custom":{"animax":{"v":1,"fs":{"tg":[
