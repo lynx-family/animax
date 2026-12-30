@@ -34,6 +34,11 @@ FirstFrameAwareSurfaceTextureAndroid::~FirstFrameAwareSurfaceTextureAndroid() {
   Release();
 }
 
+void FirstFrameAwareSurfaceTextureAndroid::ReleaseJavaTexture(JNIEnv *env,
+                                                              jobject texture) {
+  Java_FirstFrameAwareSurfaceTexture_release(env, texture);
+}
+
 void FirstFrameAwareSurfaceTextureAndroid::Release() {
   ANIMAX_LOGI("Release");
   if (surface_texture_.IsNull()) {
@@ -42,7 +47,7 @@ void FirstFrameAwareSurfaceTextureAndroid::Release() {
   }
 
   auto *env = base::android::AttachCurrentThread();
-  Java_FirstFrameAwareSurfaceTexture_release(env, surface_texture_.Get());
+  ReleaseJavaTexture(env, surface_texture_.Get());
   if (!surface_texture_.IsNull()) {
     surface_texture_.ReleaseGlobalRef(env);
   }

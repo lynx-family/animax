@@ -14,8 +14,7 @@
 namespace lynx {
 namespace animax {
 
-// Forward declaration; defined in include/player/animax_surface.h
-enum class AnimaXBackend : int;
+class AnimaXSurface;
 
 class AnimaXSurfaceDrawableAndroid {
  public:
@@ -66,8 +65,7 @@ class AnimaXSurfaceDrawableAndroid {
   bool IsPlatformSurfaceInitiallyInvalid() const;
   bool IsAutoDestroyEGLContextEnabled() const;
 
-  // Reports the backend actually selected by native back to the Java drawable.
-  void SetActualBackend(AnimaXBackend backend) const;
+  void SetSurfaceCreationResult(const AnimaXSurface* surface) const;
 
  private:
   // Strong reference to Java AnimaXSurfaceWrapper object

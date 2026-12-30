@@ -8,6 +8,7 @@
 #include <android/native_window.h>
 
 #include <memory>
+#include <optional>
 
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "include/player/animax_surface.h"
@@ -15,14 +16,22 @@
 
 namespace lynx {
 namespace animax {
-class AnimaXSurfaceAndroid : public AnimaXSurface {
+// Creates windows on the player's GPU thread.
+class AndroidSurfaceFactory {
  public:
-  // |skip_redundant_make_current| only affects the GL backend, see
-  // AnimaXEGLSurface::EnsureCurrent().
-  static std::unique_ptr<AnimaXSurface> Make(
+  std::unique_ptr<AnimaXSurface> Make(
       AnimaXSurfaceDrawableAndroid surface_drawable,
       bool skip_redundant_make_current);
+  void ReleaseVulkanTexture();
 
+ private:
+  // A failed swapchain can be discarded while its Java window remains available
+  // for a retry.
+  std::optional<AnimaXSurfaceDrawableAndroid> vulkan_drawable_;
+};
+
+class AnimaXSurfaceAndroid : public AnimaXSurface {
+ public:
   struct SurfaceDrawableDescription {
     // Desired dimensions to resize the Surface to, in pixels.
     int32_t width;

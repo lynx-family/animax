@@ -9,6 +9,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.lynx.animax.base.CalledByNative;
 import com.lynx.animax.util.AnimaXLog;
+import com.lynx.animax.util.UIThreadUtils;
+import java.lang.ref.WeakReference;
 
 /**
  * A wrapper class that encapsulates different surface types used in AnimaX rendering.
@@ -20,6 +22,8 @@ import com.lynx.animax.util.AnimaXLog;
 public class AnimaXSurfaceDrawable {
   private static final String TAG = "AnimaXSurfaceDrawable";
   public enum DrawableType { Invalid, TextureView, SurfaceView, BitmapBufferGroup }
+
+  private enum WindowState { UNREPORTED, PENDING, READY, FAILED }
 
   private final @Nullable Surface mSurface;
   private final @Nullable SurfaceTexture mSurfaceTexture;
@@ -40,6 +44,9 @@ public class AnimaXSurfaceDrawable {
   // Backend actually engaged by native. Volatile: written on the GPU thread (during surface
   // creation) and read on the UI thread. UNKNOWN until native reports back.
   private volatile Backend mActualBackend = Backend.UNKNOWN;
+  private volatile WindowState mWindowState = WindowState.UNREPORTED;
+  private int mOutstandingWindowRequests;
+  private @Nullable WeakReference<Runnable> mDeferredWindowRetry;
 
   private AnimaXSurfaceDrawable(@Nullable Surface surface, @Nullable SurfaceTexture texture,
       @Nullable BitmapBufferGroup buffer, int width, int height) {
@@ -209,13 +216,64 @@ public class AnimaXSurfaceDrawable {
   }
 
   /**
-   * Called from native to report the rendering backend actually selected. This may differ
-   * from the Vulkan intent: skity can reject Vulkan (unsupported version/capabilities) and
-   * fall back to GLES.
+   * Reports the selected backend and whether its window is usable. Vulkan can be selected
+   * even if swapchain creation failed.
    */
   @CalledByNative
-  private void setActualBackend(int backend) {
+  private synchronized void setSurfaceCreationResult(int backend, boolean ready) {
     mActualBackend = Backend.fromNative(backend);
+    // The GPU processes requests for this drawable in submission order.
+    if (mOutstandingWindowRequests > 0) {
+      mOutstandingWindowRequests--;
+      if (mOutstandingWindowRequests != 0) {
+        return;
+      }
+    }
+    mWindowState = ready ? WindowState.READY : WindowState.FAILED;
+    if (ready) {
+      mDeferredWindowRetry = null;
+    } else if (mDeferredWindowRetry != null) {
+      UIThreadUtils.runOnUiThread(this::retryFailedWindow);
+    }
+  }
+
+  public synchronized void beginWindowRequest() {
+    mOutstandingWindowRequests++;
+    mWindowState = WindowState.PENDING;
+    // This submission supersedes any retry requested for the previous size.
+    mDeferredWindowRetry = null;
+  }
+
+  // The view retains the callback. Only a failed pending request posts it back to the UI thread.
+  public synchronized boolean shouldRetryOnAvailable(Runnable retry) {
+    if (!needsVulkanWindow()) {
+      return false;
+    }
+    if (mWindowState != WindowState.PENDING) {
+      return true;
+    }
+    if (mDeferredWindowRetry == null) {
+      mDeferredWindowRetry = new WeakReference<>(retry);
+    }
+    return false;
+  }
+
+  private void retryFailedWindow() {
+    Runnable retry;
+    synchronized (this) {
+      if (mWindowState != WindowState.FAILED || mDeferredWindowRetry == null) {
+        return;
+      }
+      retry = mDeferredWindowRetry.get();
+      mDeferredWindowRetry = null;
+    }
+    if (retry != null) {
+      retry.run();
+    }
+  }
+
+  public boolean needsVulkanWindow() {
+    return mRenderIntent == Backend.VULKAN && mWindowState != WindowState.READY;
   }
 
   public Backend getActualBackend() {
