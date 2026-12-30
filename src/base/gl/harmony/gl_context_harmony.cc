@@ -4,6 +4,8 @@
 
 #include "src/base/gl/harmony/gl_context_harmony.h"
 
+#include <optional>
+
 #include "base/include/no_destructor.h"
 #include "src/base/gl/gl_util.h"
 #include "src/base/gl/harmony/egl_util.h"
@@ -11,6 +13,36 @@
 
 namespace lynx {
 namespace animax {
+
+namespace {
+// Keep thread exit independent of EGL teardown. Only Instance creates GL
+// resources, and the owning worker explicitly resets them after Skity.
+std::optional<AnimaXEGLContext> &ThreadEGLContext() {
+  static thread_local base::NoDestructor<std::optional<AnimaXEGLContext>> slot;
+  return *slot;
+}
+}  // namespace
+
+AnimaXEGLContext &AnimaXEGLContext::Instance() {
+  auto &context = ThreadEGLContext();
+  if (!context) {
+    context.emplace(IsNoConfigContextSupported(),
+                    IsSurfacelessContextSupported());
+  }
+  return *context;
+}
+
+bool IsEGLContextCurrent() {
+  auto &context = ThreadEGLContext();
+  return context && context->Valid() && context->IsCurrent();
+}
+
+bool MakeExistingEGLContextCurrent() {
+  auto &context = ThreadEGLContext();
+  return context && context->Valid() && context->MakeCurrent();
+}
+
+void ResetEGLContext() { ThreadEGLContext().reset(); }
 
 AnimaXEGLContext::AnimaXEGLContext(bool is_no_config_context_supported,
                                    bool is_surfaceless_context_supported) {
@@ -58,9 +90,11 @@ AnimaXEGLContext::~AnimaXEGLContext() {
   if (default_display == EGL_NO_DISPLAY) {
     return;
   }
-  eglMakeCurrent(default_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
-                 EGL_NO_CONTEXT);
   if (context_ != EGL_NO_CONTEXT) {
+    if (IsCurrent()) {
+      eglMakeCurrent(default_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                     EGL_NO_CONTEXT);
+    }
     eglDestroyContext(default_display, context_);
   }
   if (fake_surface_ != EGL_NO_SURFACE) {
@@ -108,12 +142,6 @@ bool AnimaXEGLContext::IsCurrent() const {
 bool AnimaXEGLContext::Valid() const { return is_valid_; }
 
 EGLConfig AnimaXEGLContext::Config() const { return config_; }
-
-AnimaXEGLContext& AnimaXEGLContext::Instance() {
-  static thread_local base::NoDestructor<AnimaXEGLContext> context{
-      IsNoConfigContextSupported(), IsSurfacelessContextSupported()};
-  return *context;
-}
 
 }  // namespace animax
 }  // namespace lynx

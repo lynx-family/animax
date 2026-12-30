@@ -20,6 +20,8 @@ namespace animax {
 
 namespace {
 
+thread_local std::shared_ptr<skity::GPUContext> thread_gl_context;
+
 static constexpr uint32_t kSampleCountAntiAliasing = 4;
 static constexpr uint32_t kSampleCountNoAntiAliasing = 1;
 static constexpr float kContentNoScale = 1.f;
@@ -100,9 +102,22 @@ void SurfaceGL::Destroy() {
 }
 
 std::shared_ptr<skity::GPUContext> GetGPUContext() {
-  static thread_local std::shared_ptr<skity::GPUContext> ctx =
-      CreateGPUContext();
-  return ctx;
+  if (!thread_gl_context) {
+    thread_gl_context = CreateGPUContext();
+  }
+  return thread_gl_context;
+}
+
+bool IsThreadGLContext(const skity::GPUContext* context) {
+  return context && context == thread_gl_context.get();
+}
+
+void ReleaseIdleGLContext() {
+  if (thread_gl_context && !MakeExistingEGLContextCurrent()) {
+    return;
+  }
+  thread_gl_context.reset();
+  ResetEGLContext();
 }
 
 std::shared_ptr<skity::GPUContext> CreateGPUContext() {

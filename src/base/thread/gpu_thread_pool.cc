@@ -14,6 +14,24 @@ static constexpr lynx::fml::Thread::ThreadPriority kAnimaXGPUThreadPriority =
 namespace lynx {
 namespace animax {
 
+namespace {
+thread_local fml::RefPtr<GPUThreadUsage> extra_thread_usage;
+}  // namespace
+
+fml::RefPtr<GPUThreadUsage> GPUThreadPool::AcquireExtraThreadUsage() {
+  return extra_thread_usage;
+}
+
+bool GPUThreadPool::ReleaseExtraThreadUsage(
+    fml::RefPtr<GPUThreadUsage>& usage) {
+  if (!usage || usage != extra_thread_usage) {
+    return false;
+  }
+  usage = nullptr;
+  // Only this worker can acquire new references. Other threads may drop images.
+  return extra_thread_usage->HasOneRef();
+}
+
 GPUThreadPool& GPUThreadPool::Instance() {
   static lynx::base::NoDestructor<GPUThreadPool> instance;
   return *instance;
@@ -93,8 +111,12 @@ GPUThreadPool::IndexedRunner GPUThreadPool::CreateNewThread() {
           : kAnimaXGPUThreadName + std::to_string(runner_contexts_.size());
   auto thread = std::make_unique<lynx::fml::Thread>(
       lynx::fml::Thread::ThreadConfig(thread_name, kAnimaXGPUThreadPriority));
-  thread->GetTaskRunner()->PostTask(
-      []() { ThreadAssert::Init(ThreadAssert::Type::kGPU); });
+  thread->GetTaskRunner()->PostTask([index = runner_contexts_.size()] {
+    ThreadAssert::Init(ThreadAssert::Type::kGPU);
+    if (index != 0) {
+      extra_thread_usage = fml::MakeRefCounted<GPUThreadUsage>();
+    }
+  });
   IndexedRunner indexed_runner{runner_contexts_.size(),
                                thread->GetTaskRunner()};
   runner_contexts_.push_back(

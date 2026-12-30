@@ -38,6 +38,9 @@ class SurfaceGL : public Surface {
   std::unique_ptr<Canvas> wrap_;
 };
 
+bool IsThreadGLContext(const skity::GPUContext *context);
+void ReleaseIdleGLContext();
+
 // Creates and initializes a GPU context for this surface
 std::shared_ptr<skity::GPUContext> CreateGPUContext();
 

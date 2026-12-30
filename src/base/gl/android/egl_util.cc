@@ -7,7 +7,6 @@
 #include "base/include/no_destructor.h"
 #include "src/base/gl/gl_util.h"
 #include "src/base/log/log.h"
-#include "src/player/android/gl_context_android.h"
 
 namespace {
 static constexpr const char* kEGLKHRNoConfigContext =
@@ -146,7 +145,7 @@ bool DestroyEGLSurface(EGLDisplay display, EGLSurface surface) {
   }
   // Make surface_ not current to any thread, then eglDestroySurface will
   // destroy it immediately.
-  AnimaXEGLContext::Instance().MakeCurrent(EGL_NO_SURFACE, EGL_NO_SURFACE);
+  MakeExistingEGLContextCurrent();
   ANIMAX_LOGI("try to destroy egl surface: " << surface);
   if (eglDestroySurface(display, surface) != EGL_TRUE) {
     ANIMAX_LOGE("Failed to destroy egl surface.")
