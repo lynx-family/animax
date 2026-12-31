@@ -7,7 +7,15 @@
 
 #include <android/native_window.h>
 
+#include <memory>
+
 #include "base/include/platform/android/jni_utils.h"
+
+namespace skity {
+class GPUContext;
+class GPUNativeWindowVK;
+struct GPUNativeWindowInfoVK;
+}  // namespace skity
 
 namespace lynx {
 namespace animax {
@@ -69,6 +77,11 @@ class AndroidNativeWindow {
    * @param height New height in pixels for the window's buffers.
    */
   void Resize(int32_t width, int32_t height);
+  std::unique_ptr<skity::GPUNativeWindowVK> CreateVulkanSwapchain(
+      skity::GPUContext* context,
+      const skity::GPUNativeWindowInfoVK& info) const;
+  bool ResizeVulkanSwapchain(skity::GPUNativeWindowVK& gpu_window,
+                             uint32_t width, uint32_t height) const;
 
   /**
    * Releases the associated native window, if any, and resets the internal

@@ -44,6 +44,14 @@ animax_source_set("player") {
       "ios/vsync_dispatcher_ios.mm",
     ]
   } else if (is_android) {
+    import(
+        "$animax_proj_root/platform/android/animax_android/AnimaXAndroid.gni")
+
+    if (enable_animax_android_testing) {
+      sources += [ "../testing/vulkan_window_lifecycle_test.cc" ]
+    } else {
+      sources += [ "android/android_native_window_resize_vk.cc" ]
+    }
     sources += [
       "android/android_native_window.cc",
       "android/android_native_window.h",
