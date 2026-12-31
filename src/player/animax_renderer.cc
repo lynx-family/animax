@@ -165,11 +165,8 @@ void AnimaXRenderer::UpdateSurfaceInternal(
     }
   }
 
-  if (!has_surface_before_ ||
-      (installation_id_ != 0 && !installed_model_initialized_)) {
-    // If this is the first surface assigned to the renderer, initiate
-    // animation.
-    has_surface_before_ = true;
+  if (!layer_ || (installation_id_ != 0 && !installed_model_initialized_)) {
+    // A new source may have finished loading while the window was unavailable.
     StartAnimationIfNeeded();
   } else {
     // When the surface changes, draw the current frame again, so that it is
@@ -479,6 +476,9 @@ void AnimaXRenderer::Render(double progress) {
     has_pending_layer_frame_ = true;
   } else if (DrawFrame(progress, std::nullopt)) {
     has_pending_layer_frame_ = false;
+  } else if (layer_ && !has_rendered_first_frame_) {
+    // A paused timeline may never request its first frame again.
+    has_pending_layer_frame_ = true;
   }
 }
 
