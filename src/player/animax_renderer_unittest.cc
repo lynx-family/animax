@@ -1814,6 +1814,48 @@ TEST_F(AnimaXLayerAnimationTest,
   EXPECT_THAT(Results(), testing::ElementsAre(Result::kCancelled));
 }
 
+TEST_F(AnimaXLayerAnimationTest,
+       SurfaceRestorationInitializesReplacementSource) {
+  actor_->ActSync([this](auto& renderer) {
+    renderer->UpdateSurface([](auto) { return nullptr; });
+    renderer->UpdateComposition(1, MakeBindingModel(30.f));
+    ASSERT_EQ(nullptr, renderer->GetCompositionLayer());
+    renderer->CreateSurface(
+        [this] { return std::make_unique<LayerAnimationSurface>(frames_); });
+    ASSERT_NE(nullptr, renderer->GetCompositionLayer());
+    const int before = frames_;
+    renderer->Render(0);
+    EXPECT_EQ(before + 1, frames_);
+  });
+}
+
+TEST_F(AnimaXLayerAnimationTest,
+       SurfaceRestorationDrawsMissedFirstFrameAtLatestProgress) {
+  constexpr char source[] = R"({
+    "v":"5.6.10","fr":60,"ip":0,"op":60,"w":64,"h":64,
+    "layers":[{"ind":1,"ty":1,"nm":"late","sw":16,"sh":16,"sc":"#ff0000",
+               "ip":30,"op":60,"st":0,"ks":{}}]})";
+  actor_->ActSync([this, &source](auto& renderer) {
+    renderer->UpdateComposition(
+        1, CompositionParser::Parse(source, std::strlen(source), 1.f, true));
+    auto* layer = renderer->GetCompositionLayer();
+    ASSERT_NE(nullptr, layer);
+    renderer->UpdateSurface([](auto) { return nullptr; });
+    const int before = frames_;
+    renderer->Render(0.25);
+    renderer->Render(0.75);
+    ASSERT_EQ(before, frames_);
+    renderer->CreateSurface([this] {
+      auto replacement = std::make_unique<LayerAnimationSurface>(frames_);
+      surface_ = replacement.get();
+      return replacement;
+    });
+    EXPECT_EQ(layer, renderer->GetCompositionLayer());
+    EXPECT_EQ(before + 1, frames_);
+    EXPECT_EQ(255, ColorGetR(surface_->GetPixel(4, 4)));
+  });
+}
+
 TEST_F(AnimaXLayerAnimationTest, SurfaceRebuildRetriesPendingLayerDraw) {
   Animate({Track{Type::kVisibility, {"back"}, 0, 1, 0.5}}, 400);
   AdvanceVSync(100000000);

@@ -147,7 +147,6 @@ class AnimaXRenderer : public MetricsDataSource {
   void StartAnimation();
 
   std::unique_ptr<AnimaXSurface> surface_;
-  bool has_surface_before_ = false;
 
   /**
    * Indicates if the platform surface was invalid at creation (e.g., size 0x0
