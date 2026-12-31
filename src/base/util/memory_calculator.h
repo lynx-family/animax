@@ -73,8 +73,6 @@ class MemoryCalculator {
  private:
   static int64_t CalculateImageMemory(int32_t width, int32_t height);
 
-  static int64_t CalculateVideoTextureMemory(int32_t width, int32_t height);
-
   static int64_t CalculateVideoCacheMemory(int32_t width, int32_t height);
 
   static RectF GetLayerBounds(LayerModel* layer, CompositionModel& model);
