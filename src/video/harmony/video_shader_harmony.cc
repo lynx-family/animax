@@ -46,7 +46,9 @@ void main() {
 
 const char *VideoShaderHarmony::GetFragmentShader() const {
   // Keep one texture() call site: some Harmony emulators sample later external
-  // texture call sites with an inconsistent Y direction.
+  // texture call sites with an inconsistent Y direction. For the same reason an
+  // opaque video still runs both loop iterations: it samples the alpha part
+  // and ignores the sample, which costs one extra texture sample per pixel.
   static const char *fs = R"(#version 300 es
 #extension GL_OES_EGL_image_external: require
 #extension GL_OES_EGL_image_external_essl3 : enable
@@ -58,6 +60,7 @@ uniform samplerExternalOES video;
 uniform highp mat4 transformMatrix;
 uniform vec4 rgbFrame;
 uniform vec4 aFrame;
+uniform bool opaque;
 
 out vec4 color;
 void main() {
@@ -70,7 +73,8 @@ void main() {
         vec2 coord = i == 0 ? alphaFrameCoord : rgbFrameCoord;
         samples[i] = texture(video, coord);
     }
-    color = vec4(min(samples[1].rgb, vec3(samples[0].r)), samples[0].r);
+    float a = opaque ? 1.0 : samples[0].r;
+    color = vec4(min(samples[1].rgb, vec3(a)), a);
 }
 )";
   return fs;

@@ -98,6 +98,23 @@ class EventWarningChecker {
                                          WarningHandler&& warning_handler);
 
   /**
+   * Check if a video is longer than the recommended duration.
+   * Will trigger warning if frame_count / frame_rate is greater than
+   * kRecommendedVideoDuration seconds. This is only a recommendation and does
+   * not affect playback. A video of exactly the recommended duration does not
+   * trigger it: a small tolerance covers the rounding of a float frame_rate
+   * and keeps the duration printed in the warning above the recommendation.
+   * The duration is not checked if frame_rate is not positive.
+   * @param frame_count  The number of frames in the video
+   * @param frame_rate   The frame rate of the video
+   * @param warning_handler Callback to handle warning events
+   * @return             true if the duration is within the recommendation or
+   * is not checked, false if warning was triggered
+   */
+  static bool CheckVideoDurationOverLimit(int frame_count, float frame_rate,
+                                          WarningHandler&& warning_handler);
+
+  /**
    * Check if start frame number support subscribe.
    * Will trigger warning if start_frame is not zero.
    * @param start_frame  The value of start frame number

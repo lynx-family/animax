@@ -59,6 +59,7 @@ enum class EventWarning : int32_t {
   kDynamicResourceCannotBeLoaded = 104,
   kAssetLoadFailed = 105,
   kTextLayerFontInvalid = 106,
+  kVideoDurationOverLimit = 107,
   kStartFrameGreaterThanEndFrame = 201,
   kIllegalSubscribedStartFrame = 202,
   kExecuteBeforeReady = 301,

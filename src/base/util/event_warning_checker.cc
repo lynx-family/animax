@@ -152,6 +152,36 @@ bool EventWarningChecker::CheckIllegalAlphaVideoSize(
   return true;
 }
 
+bool EventWarningChecker::CheckVideoDurationOverLimit(
+    int frame_count, float frame_rate,
+    EventWarningChecker::WarningHandler&& warning_handler) {
+  if (frame_rate <= 0.f) {
+    return true;
+  }
+  const double duration = static_cast<double>(frame_count) / frame_rate;
+  // A float frame rate such as 29.9 is rounded on storage, so a video of
+  // exactly the limit can compute up to about 2 microseconds longer (30 times
+  // 2^-24). Allow 100 microseconds, which covers that rounding and keeps the
+  // duration in the message, printed with 6 significant digits, above the
+  // limit.
+  if (duration > kRecommendedVideoDuration + 0.0001) {
+    EventWarning warning = EventWarning::kVideoDurationOverLimit;
+    std::ostringstream warning_msg;
+    warning_msg << "Video duration exceeds the recommended limit: duration = "
+                << duration << "s (limit " << kRecommendedVideoDuration
+                << "s). This does not affect functionality, but a video is not "
+                   "streamed: the whole file is loaded before playback starts.";
+    std::string warning_str = warning_msg.str();
+
+    if (warning_handler) {
+      warning_handler(warning, warning_str);
+    }
+    LogWarning(warning, warning_str);
+    return false;
+  }
+  return true;
+}
+
 bool EventWarningChecker::CheckIllegalSubscribedStartFrame(
     double start_frame, EventWarningChecker::WarningHandler&& warning_handler) {
   if (start_frame != 0) {

@@ -17,6 +17,8 @@ namespace animax {
 const uint32_t kRecommendedVideoLimit = 3;
 const uint32_t kRecommendedImageLimit = 20;
 const uint32_t kRecommendedFontLimit = 5;
+// Recommended longest duration of an opaque video, in seconds.
+const uint32_t kRecommendedVideoDuration = 30;
 
 const char* StringifyEventWarning(EventWarning warning);
 

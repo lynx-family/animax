@@ -29,6 +29,8 @@ const char* StringifyEventWarning(EventWarning warning) {
       return "kAssetLoadFailed";
     case EventWarning::kTextLayerFontInvalid:
       return "kTextLayerFontInvalid";
+    case EventWarning::kVideoDurationOverLimit:
+      return "kVideoDurationOverLimit";
   }
 }
 

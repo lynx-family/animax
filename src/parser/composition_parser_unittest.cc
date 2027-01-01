@@ -4,6 +4,7 @@
 
 #include "src/parser/composition_parser.h"
 
+#include <array>
 #include <cstring>
 #include <memory>
 
@@ -417,6 +418,31 @@ TEST(CompositionParserTest, SkipsAssetsWithInvalidStringFields) {
   EXPECT_EQ(1u, model->GetAudios().count("valid-audio"));
   EXPECT_EQ(1u, model->GetPrecomps().size());
   EXPECT_EQ(1u, model->GetPrecomps().count("valid-precomp"));
+}
+
+TEST(CompositionParserTest, LeavesTheAlphaRegionEmptyWithoutAlphaFields) {
+  static constexpr const char* kLottie = R"({
+    "v":"5.6.10","fr":30,"ip":0,"op":60,"w":100,"h":100,
+    "videos":[
+      {"id":"opaque","u":"videos/","p":"opaque.mp4",
+       "x":0,"y":0,"w":720,"h":1280},
+      {"id":"alpha","u":"videos/","p":"alpha.mp4",
+       "x":720,"y":0,"w":720,"h":1280,"ax":0,"ay":0,"aw":720,"ah":1280}
+    ],
+    "assets":[],"layers":[],"markers":[]
+  })";
+
+  auto model = ParseComposition(kLottie);
+
+  ASSERT_NE(nullptr, model);
+  ASSERT_EQ(1u, model->GetVideos().count("opaque"));
+  ASSERT_EQ(1u, model->GetVideos().count("alpha"));
+  const auto& opaque = model->GetVideos().at("opaque")->Model();
+  EXPECT_EQ((std::array<int32_t, 4>{0, 0, 720, 1280}), opaque.rgb_frame);
+  EXPECT_EQ((std::array<int32_t, 4>{}), opaque.a_frame);
+  const auto& alpha = model->GetVideos().at("alpha")->Model();
+  EXPECT_EQ((std::array<int32_t, 4>{720, 0, 720, 1280}), alpha.rgb_frame);
+  EXPECT_EQ((std::array<int32_t, 4>{0, 0, 720, 1280}), alpha.a_frame);
 }
 
 TEST(CompositionModelTest, PreservesDirectPlaybackInitialization) {

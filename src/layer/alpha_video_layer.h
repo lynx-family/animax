@@ -54,6 +54,7 @@ class AlphaVideoLayer : public BaseLayer {
   std::unique_ptr<Image> image_;
 
   bool has_attach_ = false;
+  bool has_checked_duration_ = false;
 };
 
 }  // namespace animax

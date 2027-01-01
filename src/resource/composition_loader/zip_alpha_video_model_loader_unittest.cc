@@ -4,6 +4,7 @@
 
 #include "src/resource/composition_loader/zip_alpha_video_model_loader.h"
 
+#include <array>
 #include <string_view>
 
 #include "gmock/gmock.h"
@@ -166,6 +167,41 @@ TEST(ZipAlphaVideoModelLoaderTest,
   }
 }
 
+TEST(ZipAlphaVideoModelLoaderTest, ModelOnlyAcceptsRgbRegionWithoutAlpha) {
+  struct Input {
+    const char* config;
+    std::array<int32_t, 4> alpha_frame;
+  };
+  const Input inputs[] = {
+      {R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,720,1280]}})",
+       {0, 0, 0, 0}},
+      {R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,720,1280],"aFrame":[0,0,0,0]}})",
+       {0, 0, 0, 0}},
+      // An alpha region of zero width or height carries no alpha either, and
+      // is kept as written.
+      {R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,720,1280],"aFrame":[0,0,0,1280]}})",
+       {0, 0, 0, 1280}},
+      {R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,720,1280],"aFrame":[0,0,720,0]}})",
+       {0, 0, 720, 0}},
+      {R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,720,1280],"aFrame":[1,1,0,0]}})",
+       {1, 1, 0, 0}},
+  };
+  for (const auto& input : inputs) {
+    SCOPED_TRACE(input.config);
+    LoadModelOnlyConfig(
+        input.config,
+        [&input](CompositionModelResponse response, LoaderError error) {
+          EXPECT_FALSE(!!error);
+          EXPECT_EQ(nullptr, response.model);
+          ASSERT_NE(nullptr, response.alpha_player_config);
+          EXPECT_THAT(response.alpha_player_config->rgb_frame,
+                      ElementsAre(0, 0, 720, 1280));
+          EXPECT_THAT(response.alpha_player_config->alpha_frame,
+                      ElementsAreArray(input.alpha_frame));
+        });
+  }
+}
+
 TEST(ZipAlphaVideoModelLoaderTest, ModelOnlyRejectsInvalidConfig) {
   const char* configs[] = {
       corrupt_config_json,
@@ -183,9 +219,10 @@ TEST(ZipAlphaVideoModelLoaderTest, ModelOnlyRejectsInvalidConfig) {
       R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,2147483648,1]}})",
       R"({"portrait":{"path":"video.mp4","rgbFrame":[-1,0,1,1]}})",
       R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,0,1]}})",
-      R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,1,1]}})",
-      R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,1,1],"aFrame":[0,0,0,0]}})",
+      R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,1,1],"aFrame":[-1,0,0,0]}})",
       R"({"portrait":{"path":"video.mp4","aFrame":[0,0,1,1]}})",
+      R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,0,0],"aFrame":[0,0,1,1]}})",
+      R"({"portrait":{"path":"video.mp4","rgbFrame":[0,0,0,0],"aFrame":[0,0,0,1]}})",
       R"({"portrait":{"path":"video.mp4","aFrame":"invalid"}})",
   };
   for (const auto* config : configs) {
