@@ -51,18 +51,6 @@ int64_t MemoryCalculator::CalculateImageMemory(int32_t width, int32_t height) {
   return static_cast<int64_t>(width) * height * MemoryConfig::kBytesPerPixel;
 }
 
-int64_t MemoryCalculator::CalculateVideoTextureMemory(int32_t width,
-                                                      int32_t height) {
-  if (width <= 0 || height <= 0) {
-    return 0;
-  }
-
-  // the width of video texture is half of the width of alpha video
-  int64_t texture_width = width * 0.5;
-  int64_t texture_height = height;
-  return texture_width * texture_height * MemoryConfig::kBytesPerPixel;
-}
-
 int64_t MemoryCalculator::CalculateVideoCacheMemory(int32_t width,
                                                     int32_t height) {
   if (width <= 0 || height <= 0) {
@@ -220,10 +208,10 @@ MemoryUsageInfo MemoryCalculator::CalculateMemoryUsage(
     if (layer->GetLayerType() == LayerType::kAlphaVideo) {
       const std::string& ref_id = layer->GetRefId();
       auto it = videos.find(ref_id);
-      if (it != videos.end() && it->second) {
-        int32_t width = it->second->GetVideoWidth();
-        int32_t height = it->second->GetVideoHeight();
-        info.video_texture_memory += CalculateVideoTextureMemory(width, height);
+      if (it != videos.end() && it->second && it->second->IsValid()) {
+        // The layer composes the rgb region of a valid video into its texture.
+        info.video_texture_memory += CalculateImageMemory(
+            it->second->GetRgbWidth(), it->second->GetRgbHeight());
       }
     }
   });
